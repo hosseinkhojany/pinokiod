@@ -1,7 +1,7 @@
 // People: who else may use this Pinokio, and what they may do.
 //
 //   admin       everything, like the owner of this computer
-//   developer   the projects they were given: their workspaces, commands and terminals
+//   developer   the projects they were given: files, commands, terminals and workspaces
 //   viewer      the same projects, to look at
 //
 // An admin is let through to all of Pinokio (access.js). For the others nothing is open but what
@@ -17,7 +17,9 @@ const STORE_KEY = "people"
 const ROLES = ["admin", "developer", "viewer"]
 const AUDIT_LIMIT = 1024 * 1024
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-const PROJECT_PATH = new RegExp(`^/projects/(${UUID})(?:/workspaces(?:/${UUID}(?:/(?:status|start|stop|delete))?)?)?$`)
+const PROJECT_PATH = new RegExp(`^/projects/(${UUID})(?:/workspaces(?:/${UUID}(?:/(?:status|start|stop|delete|files))?)?)?$`)
+// The calls of the file editor. Which folder they are for is checked where they are answered: see folder()
+const FILE_CALLS = new Set(["GET /api/files/list", "GET /api/files/read", "POST /api/files/save", "POST /api/files/delete", "POST /api/files/rename"])
 const SHELL_PATH = new RegExp(`^/shell/workspace-(${UUID})(-terminal)?$`)
 const SHELL_ID = new RegExp(`^shell/workspace-(${UUID})(-terminal)?\\?session=([\\w-]{8,64})$`)
 
@@ -81,16 +83,32 @@ class People {
   has(person, projectId) {
     return person.projects.includes(projectId)
   }
+  // A workspace, or a project itself, by its id
   workspace(person, id) {
-    const workspace = (this.kernel.store.get("workspaces") || []).find((item) => item.id === id)
+    const workspace = this.places().find((item) => item.id === id)
     return workspace && this.has(person, workspace.project_id) ? workspace : null
+  }
+  places() {
+    return [
+      ...(this.kernel.store.get("workspaces") || []),
+      ...(this.kernel.store.get("projects") || []).map(({ id, path, command = "" }) => ({ id, project_id: id, path, command })),
+    ]
+  }
+  // The folder of a project or workspace, if this is one; for a person only of the given projects
+  folder(person, folder) {
+    const key = (value) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value))
+    const place = this.places().find((item) => key(item.path) === key(folder) && (!person || (person.role === "developer" && this.has(person, item.project_id))))
+    return place ? place.path : null
   }
   may(person, method, url) {
     if (url === "/projects" || url === "/xterm_config") return method === "GET"
+    if (FILE_CALLS.has(`${method} ${url}`)) return person.role === "developer"
     const shell = SHELL_PATH.exec(url)
     if (shell) return method === "GET" && !!this.workspace(person, shell[1]) && (!shell[2] || person.role === "developer")
     const project = PROJECT_PATH.exec(url)
-    return !!project && this.has(person, project[1]) && (method === "GET" || (method === "POST" && person.role === "developer"))
+    if (!project || !this.has(person, project[1])) return false
+    if (person.role === "developer") return method === "GET" || method === "POST"
+    return method === "GET" && !url.endsWith("/files")
   }
   // The page of a shell takes its folder, command and more from the address. Theirs are fixed.
   shellQuery(person, url, { session } = {}) {

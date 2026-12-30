@@ -18,6 +18,9 @@
   <% if (agent === 'electron') { %>
     <link href="/electron.css" rel="stylesheet">
   <% } %>
+  <% if (locals.person) { %><%# opens a file on the screen of the host %>
+    <style>.files-app__tree-action--open { display: none !important }</style>
+  <% } %>
 </head>
 <body class="<%=theme%>" data-agent="<%=agent%>">
   <div class="files-app" data-theme="<%=theme%>">
@@ -36,10 +39,12 @@
             <span>Files</span>
           </button>
           <div class="files-app__tabs" id="files-app-tabs" role="tablist" aria-label="Open files"></div>
+          <% if (!locals.person) { %>
           <button class="files-app__meta" type="button" id="files-app-open-explorer" data-root="<%=workspaceRoot%>">
             <i class="fa-solid fa-folder-open"></i>
             <span>File Explorer</span>
           </button>
+          <% } %>
           <button class="files-app__save" id="files-app-save" title="Save" aria-label="Save" disabled>
             <i class="fa-solid fa-floppy-disk"></i>
             <span>Save</span>

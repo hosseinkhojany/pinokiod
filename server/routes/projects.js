@@ -10,17 +10,20 @@
 //   POST /projects/:id/reveal         shows the folder in the file manager
 //   POST /projects/:id/remove         takes it off the list; the folder stays
 //
-// and its workspaces (server/lib/workspaces.js), below /projects/:id/workspaces:
+// and its workspaces (server/lib/workspaces.js), below /projects/:id/workspaces. The id of the project
+// itself in place of :workspace means its own folder:
 //   POST /                            { branch }   -> { ok, workspace }
 //   GET  /:workspace                  one workspace
 //   GET  /:workspace/status           { ok, workspace: { running, terminals, ... } }
 //   POST /:workspace/start            { command }  -> { ok, workspace }
 //   POST /:workspace/stop             ends everything that runs in it
+//   GET  /:workspace/files            the file editor (server/routes/files.js) for its folder
 //   POST /:workspace/reveal
 //   POST /:workspace/delete           { force }; 409 with { changes } when work would be lost
 //
 // They answer Pinokio's own pages only, reads included: the server lets every website read its
 // answers (CORS), and these name folders of this computer.
+const path = require("path")
 const express = require("express")
 const Projects = require("../lib/projects")
 const Workspaces = require("../lib/workspaces")
@@ -65,8 +68,12 @@ module.exports = function registerProjectRoutes(app, { kernel, audit = () => {},
     const project = projects.list().find((item) => item.id === req.params.id)
     if (!project) return res.status(404).send("Project not found")
     try {
-      const items = await Promise.all(workspaces.of(project.id).map((item) => workspaces.inspect(item)))
-      res.render("project", { ...getPageContext(req), person: req.person || null, project: await projects.describe(project), workspace: null, workspaces: items })
+      const [main, ...items] = await Promise.all([workspaces.get(project.id, project.id), ...workspaces.of(project.id)].map((item) => workspaces.inspect(item)))
+      const folder = await projects.describe(project)
+      // a branch can be open in one folder only
+      const taken = [main, ...items].map((item) => item.branch)
+      const branches = (folder.branches || []).filter((name) => !taken.includes(name))
+      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, branches }, workspace: null, place: main, workspaces: items })
     } catch (error) {
       next(error)
     }
@@ -90,7 +97,7 @@ module.exports = function registerProjectRoutes(app, { kernel, audit = () => {},
     try {
       const workspace = await workspaces.inspect(found)
       const [folder, { remote }] = await Promise.all([projects.describe(workspace), projects.describe(project)])
-      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, name: project.name, branch: workspace.branch, remote }, workspace, workspaces: [] })
+      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, name: project.name, branch: workspace.branch, remote }, workspace, place: workspace, workspaces: [] })
     } catch (error) {
       next(error)
     }
@@ -100,6 +107,18 @@ module.exports = function registerProjectRoutes(app, { kernel, audit = () => {},
   router.get("/:id/workspaces/:workspace/status", json(async (req) => ({ workspace: await workspaces.inspect(workspaces.get(...one(req))) })))
   router.post("/:id/workspaces/:workspace/start", json(async (req) => ({ workspace: await workspaces.start(...one(req), req.body.command) }), "started"))
   router.post("/:id/workspaces/:workspace/stop", json((req) => workspaces.stop(...one(req)), "stopped"))
+  router.get("/:id/workspaces/:workspace/files", (req, res) => {
+    try {
+      const { path: folder } = workspaces.get(...one(req))
+      const name = path.basename(folder)
+      res.render("file_browser", {
+        ...getPageContext(req), person: req.person || null, workspaceLabel: name, workspaceSlug: name, workspaceRoot: folder,
+        workspaceRootEncoded: Buffer.from(folder).toString("base64"), initialPath: "", initialPathType: "directory", workspaceMeta: {},
+      })
+    } catch (error) {
+      res.status(error.status || 500).send(error.message)
+    }
+  })
   router.post("/:id/workspaces/:workspace/reveal", json((req) => projects.reveal(workspaces.get(...one(req)))))
   router.post("/:id/workspaces/:workspace/delete", json((req) => workspaces.delete(...one(req), { force: req.body.force === true }), "deleted"))
 

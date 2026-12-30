@@ -238,6 +238,9 @@
   const run = $("[data-workspace-run]")
   if (run) {
     const [start, stop, show] = ["[type=submit]", "[data-workspace-stop]", "[data-workspace-show]"].map((selector) => $(selector, run))
+    const place = run.dataset.api
+    // Stop leaves the terminals in the folder of a project alone, and ends those in a workspace
+    const main = run.dataset.main === "true"
     let { shell } = run.dataset
     let running = run.dataset.running === "true"
     let terminals = Number(run.dataset.terminals)
@@ -248,16 +251,16 @@
       badge.className = `task-badge task-badge-${running ? "accent" : "neutral"}`
       $("[data-workspace-terminals]").textContent = terminals ? `${terminals} terminal${terminals === 1 ? "" : "s"} open` : ""
       start.textContent = running ? "Restart" : "Start"
-      stop.classList.toggle("task-hidden", !running && !terminals)
+      stop.classList.toggle("task-hidden", !running && (main || !terminals))
       show.classList.toggle("task-hidden", !running)
     }
-    const look = () => call(`${api}/status`).then(({ workspace }) => draw(workspace))
+    const look = () => call(`${place}/status`).then(({ workspace }) => draw(workspace))
     const showOutput = () => {
       const bar = window.PinokioAgentBar
       if (!(bar && bar.openShell && bar.openShell({ href: shell, label: `${name}: ${$("[name=command]").value}` }, folder))) location.href = shell
     }
     // Restart and Stop end the terminals too, and an agent can be at work in one
-    const mayStop = () => !terminals || ask("Stop everything in this workspace?", `${terminals} open terminal${terminals === 1 ? " ends" : "s end"} too.`, "Stop")
+    const mayStop = () => main || !terminals || ask("Stop everything in this workspace?", `${terminals} open terminal${terminals === 1 ? " ends" : "s end"} too.`, "Stop")
     const act = async (action) => {
       showError("")
       for (const button of [start, stop, show]) button.disabled = true
@@ -270,13 +273,13 @@
       const again = running
       if (again && !await mayStop()) return
       act(async () => {
-        if (again) await call(`${api}/stop`, {})
-        const { workspace } = await call(`${api}/start`, { command: $("[name=command]").value })
+        if (again) await call(`${place}/stop`, {})
+        const { workspace } = await call(`${place}/start`, { command: $("[name=command]").value })
         draw(workspace)
         if (running) showOutput()
       })
     })
-    stop.addEventListener("click", async () => { if (await mayStop()) act(() => call(`${api}/stop`, {})) })
+    stop.addEventListener("click", async () => { if (await mayStop()) act(() => call(`${place}/stop`, {})) })
     show.addEventListener("click", showOutput)
     // the command can end by itself, and terminals come and go
     setInterval(() => { if (!document.hidden && !start.disabled) look().catch(() => {}) }, 3000)

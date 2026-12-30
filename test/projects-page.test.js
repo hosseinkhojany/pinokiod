@@ -11,9 +11,10 @@ const server = path.resolve(__dirname, '../server')
 const read = (name) => fs.readFileSync(path.join(server, name), 'utf8')
 const view = (name, data) => ejs.renderFile(path.join(server, 'views', name), { theme: 'light', agent: 'web', person: null, ...data })
 const list = (data = {}) => view('projects.ejs', { items: [], add: false, defaultParent: '/me/pinokio-projects', ...data })
-const project = (data = {}) => view('project.ejs', {
+const project = (data = {}, place = {}) => view('project.ejs', {
   project: { id: 'p1', name: 'demo', path: '/me/demo', missing: false, git: true, branch: 'main', remote: '', kinds: [], launcher: false, branches: [], ...data },
   workspace: null,
+  place: { ...workspace(), id: 'p1', path: '/me/demo', main: true, ...place },
   workspaces: [],
 })
 
@@ -232,10 +233,11 @@ test('Remove asks first', async (t) => {
 })
 
 // ---- workspaces ---------------------------------------------------------------
-const workspace = (data = {}) => ({ id: 'w1', project_id: 'p1', path: '/me/ws', branch: 'x', command: 'npm run dev', missing: false, running: false, terminals: 0, shell: '/shell/workspace-w1?session=w1&path=%2Fme%2Fws', ...data })
+function workspace(data = {}) { return ({ id: 'w1', project_id: 'p1', path: '/me/ws', branch: 'x', command: 'npm run dev', missing: false, running: false, terminals: 0, shell: '/shell/workspace-w1?session=w1&path=%2Fme%2Fws', main: false, ...data }) }
 const workspacePage = (data) => view('project.ejs', {
   project: { id: 'w1', name: 'demo', path: '/me/ws', missing: false, git: true, branch: 'x', remote: '', kinds: [], launcher: false, branches: [] },
   workspace: workspace(data),
+  place: workspace(data),
   workspaces: [],
 })
 // what the page asks, and the answers to it; the plugin menu is not of interest here
@@ -293,6 +295,25 @@ test('Start runs the command and shows it, Restart and Stop follow', async (t) =
   page.button('Stop').click()
   await page.until(() => page.button('Start') && !page.button('Start').disabled)
   assert.deepEqual([page.badge(), hidden('Stop')], ['Stopped', true])
+})
+
+test('a project runs without a workspace, and Stop leaves its terminals alone', async (t) => {
+  let running = true
+  const page = await run(t, await project({}, { running, terminals: 2 }), {
+    confirm: false,
+    answer: (to) => {
+      if (to.endsWith('/stop')) running = false
+      return to === '/api/plugin/menu' ? { menu: [] } : { ok: true, workspace: workspace({ id: 'p1', main: true, running, terminals: 2 }) }
+    },
+  })
+  const stop = page.$('[data-workspace-stop]')
+  assert.equal(stop.classList.contains('task-hidden'), false)
+  stop.click() // no question: "confirm" above would answer it with no
+  await page.until(() => page.$('[data-workspace-status]').textContent === 'Stopped')
+  assert.ok(page.calls.some(([to]) => to === '/projects/p1/workspaces/p1/stop'))
+  // two terminals are open, but this does not stop them
+  assert.equal(stop.classList.contains('task-hidden'), true)
+  assert.equal(page.$('a[href="/projects/p1/workspaces/p1/files"]').textContent, 'Edit files')
 })
 
 test('open terminals are named before they are stopped, and the status follows Pinokio', async (t) => {

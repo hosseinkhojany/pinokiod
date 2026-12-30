@@ -125,6 +125,12 @@ class Projects {
     return project
   }
 
+  // What starts the project in its own folder (server/lib/workspaces.js)
+  setCommand(id, command) {
+    this.get(id)
+    this.kernel.store.set(STORE_KEY, this.list().map((item) => (item.id === id ? { ...item, command } : item)))
+  }
+
   // Takes the project off the list. Its folder is left alone.
   remove(id) {
     this.get(id)

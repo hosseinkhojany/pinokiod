@@ -1,6 +1,9 @@
 // Workspaces: places to work on a project next to its own folder. A workspace is a folder with its
 // own branch, made with "git worktree", and what runs in it. The history is shared with the project.
 //
+// The folder of the project itself can be used the same way, without a workspace: get() gives it for
+// the id of the project. It is in no list here, and is never deleted.
+//
 // Only { id, project_id, path, branch, command, created_at } is kept, in ~/.pinokio/config.json.
 // Whether it runs is read from Pinokio's list of shells each time, so it is right after a crash or
 // a restart too.
@@ -34,11 +37,16 @@ class Workspaces {
     return this.list().filter((item) => item.project_id === projectId)
   }
   get(projectId, id) {
+    if (id === projectId) {
+      const project = this.projects.get(projectId)
+      return { id, project_id: id, path: project.path, branch: "", command: project.command || "" }
+    }
     const workspace = this.of(projectId).find((item) => item.id === id)
     if (!workspace) throw fail(404, "Workspace not found.")
     return workspace
   }
   save(workspace) {
+    if (workspace.id === workspace.project_id) return this.projects.setCommand(workspace.id, workspace.command)
     this.kernel.store.set(STORE_KEY, [...this.list().filter((item) => item.id !== workspace.id), workspace])
   }
 
@@ -74,7 +82,8 @@ class Workspaces {
       await this.git(project.path, "worktree", "add", ...(known ? [folder, branch] : ["-b", branch, folder]))
     } catch (error) {
       await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {})
-      throw error
+      const place = /already (?:used by worktree|checked out) at '(.+)'/.exec(error.message)
+      throw place ? fail(409, `The branch ${branch} is open already, in ${path.normalize(place[1])}. A branch can be open in one folder at a time. Enter a new name to start a branch from here.`) : error
     }
     const workspace = { id: crypto.randomUUID(), project_id: project.id, path: folder, branch, command: "", created_at: new Date().toISOString() }
     this.save(workspace)
@@ -154,6 +163,8 @@ class Workspaces {
       branch: (await branchOf(workspace.path)) || (missing ? workspace.branch : ""),
       missing,
       running,
+      // the folder of the project itself
+      main: workspace.id === workspace.project_id,
       // opened by hand, agents included
       terminals: shells.length - (running ? 1 : 0),
       shell: `/${this.shellId(workspace)}&${new URLSearchParams({ path: workspace.path, message: workspace.command })}`,
@@ -181,9 +192,14 @@ class Workspaces {
     }
     return this.inspect(workspace)
   }
-  // Everything that runs in the workspace, terminals too
+  // Everything that runs in the workspace, terminals too. In the folder of the project only the
+  // start command: the owner and others can be at work there.
   stop(projectId, id) {
-    for (const shell of this.shells(this.get(projectId, id))) this.kernel.shell.kill({ id: shell.id })
+    const workspace = this.get(projectId, id)
+    const own = this.shellId(workspace)
+    for (const shell of this.shells(workspace)) {
+      if (id !== projectId || shell.id === own) this.kernel.shell.kill({ id: shell.id })
+    }
   }
 }
 
@@ -193,7 +209,7 @@ const read = (file) => fs.promises.readFile(file, "utf8").catch(() => "")
 // The branch, read without git. In a worktree .git is a file that says where the rest is.
 async function branchOf(folder) {
   const place = /^gitdir: (.+)/.exec(await read(path.join(folder, ".git")))
-  const head = place ? await read(path.join(path.resolve(folder, place[1].trim()), "HEAD")) : ""
+  const head = await read(path.join(place ? path.resolve(folder, place[1].trim()) : path.join(folder, ".git"), "HEAD"))
   const branch = /^ref: refs\/heads\/(.+)/.exec(head)
   return branch ? branch[1].trim() : ""
 }

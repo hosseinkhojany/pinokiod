@@ -41,6 +41,7 @@ function setup(t) {
   const kernel = {
     homedir: make(path.join(root, 'pinokio'), { gitconfig: '' }),
     envs: { ...process.env, NO_PROXY: '127.0.0.1' },
+    shell: { shells: [] },
     store: storeIn(make(path.join(root, 'config'), { 'config.json': '{"home":"kept"}' })),
   }
   delete kernel.envs.GIT_CONFIG_GLOBAL

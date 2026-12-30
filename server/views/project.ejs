@@ -46,35 +46,34 @@
         <%# No terminal or editor here: opening a shell would make the folder again %>
         <div class="task-status error">Folder not found. It was moved, renamed or deleted, or Pinokio may not read it.</div>
       <% } else { %>
-        <% if (workspace) { %>
-          <section class="task-section">
-            <div class="task-section-head">
-              <%# on the left: the window with the output covers the right side %>
-              <div class="task-list-title-row" role="status">
-                <h2 class="task-section-title">Run</h2>
-                <span class="task-badge task-badge-<%= status(workspace)[1] %>" data-workspace-status><%= status(workspace)[0] %></span>
-                <span class="task-detail-meta" data-workspace-terminals><%= terminals(workspace) %></span>
-              </div>
+        <section class="task-section">
+          <div class="task-section-head">
+            <%# on the left: the window with the output covers the right side %>
+            <div class="task-list-title-row" role="status">
+              <h2 class="task-section-title">Run</h2>
+              <span class="task-badge task-badge-<%= status(place)[1] %>" data-workspace-status><%= status(place)[0] %></span>
+              <span class="task-detail-meta" data-workspace-terminals><%= terminals(place) %></span>
             </div>
-            <% if (!mayRun) { %>
-              <p class="task-detail-meta"><%= workspace.command ? `Start command: ${workspace.command}` : "No start command yet" %></p>
-              <% if (workspace.running) { %><a class="task-link-button" href="<%= workspace.shell %>">Show output</a><% } %>
-            <% } else { %>
-            <form class="task-grid" data-workspace-run data-running="<%= workspace.running %>" data-terminals="<%= workspace.terminals %>" data-shell="<%= workspace.shell %>">
-              <label class="task-field">
-                <span class="task-label">Start command</span>
-                <input class="task-input" name="command" value="<%= workspace.command %>" placeholder="npm run dev" autocomplete="off" spellcheck="false" required>
-              </label>
-              <div class="task-actions">
-                <button class="task-button primary" type="submit">Start</button>
-                <button class="task-button task-hidden" type="button" data-workspace-stop>Stop</button>
-                <button class="task-button task-hidden" type="button" data-workspace-show>Show output</button>
-                <% if (person) { %><a class="task-link-button" href="/shell/workspace-<%= workspace.id %>-terminal?session=<%= crypto.randomUUID() %>">New terminal</a><% } %>
-              </div>
-            </form>
-            <% } %>
-          </section>
-        <% } %>
+          </div>
+          <% if (!mayRun) { %>
+            <p class="task-detail-meta"><%= place.command ? `Start command: ${place.command}` : "No start command yet" %></p>
+            <% if (place.running) { %><a class="task-link-button" href="<%= place.shell %>">Show output</a><% } %>
+          <% } else { %>
+          <form class="task-grid" data-workspace-run data-api="<%= home %>/workspaces/<%= place.id %>" data-main="<%= place.main %>" data-running="<%= place.running %>" data-terminals="<%= place.terminals %>" data-shell="<%= place.shell %>">
+            <label class="task-field">
+              <span class="task-label">Start command</span>
+              <input class="task-input" name="command" value="<%= place.command %>" placeholder="npm run dev" autocomplete="off" spellcheck="false" required>
+            </label>
+            <div class="task-actions">
+              <button class="task-button primary" type="submit">Start</button>
+              <button class="task-button task-hidden" type="button" data-workspace-stop>Stop</button>
+              <button class="task-button task-hidden" type="button" data-workspace-show>Show output</button>
+              <a class="task-link-button" href="<%= home %>/workspaces/<%= place.id %>/files" target="_blank" rel="noopener">Edit files</a>
+              <% if (person) { %><a class="task-link-button" href="/shell/workspace-<%= place.id %>-terminal?session=<%= crypto.randomUUID() %>">New terminal</a><% } %>
+            </div>
+          </form>
+          <% } %>
+        </section>
         <% if (!person) { %>
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Open in</h2></div>
@@ -108,7 +107,7 @@
         <section class="task-section">
           <div class="task-section-head">
             <h2 class="task-section-title">Workspaces</h2>
-            <p class="task-section-subcopy">Work on another branch at the same time, in a folder of its own.</p>
+            <p class="task-section-subcopy">Not needed to work on this project. Use one to have another branch open at the same time, in a folder of its own.</p>
           </div>
           <% if (workspaces.length) { %>
             <div class="task-list">

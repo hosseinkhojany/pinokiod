@@ -23,7 +23,9 @@ const sanitizeSegments = (value) => {
   return segments;
 };
 
-module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) {
+// projectFolder(person, folder) gives the folder when it is a project that may be edited: those are
+// outside the Pinokio home. req.person is a developer, who gets nothing else (server/lib/people.js).
+module.exports = function registerFileRoutes(app, { kernel, getTheme, exists, projectFolder = () => null, audit = () => {} }) {
   if (!app || !kernel) {
     throw new Error('File routes require an express app and kernel instance');
   }
@@ -35,8 +37,19 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
   };
 
 
-  const ensureWorkspace = async (workspaceParam, rootParam) => {
+  const ensureWorkspace = async (req, workspaceParam, rootParam) => {
     const apiRoot = kernel.path('api');
+    const project = rootParam ? projectFolder(req.person, Buffer.from(String(rootParam), 'base64').toString('utf8')) : null;
+    if (project) {
+      if (!(await exists(project))) {
+        throw createHttpError(404, 'Folder not found');
+      }
+      const name = path.basename(project);
+      return { apiRoot, segments: [name], workspaceRoot: project, workspaceLabel: name, workspaceSlug: name, project: true };
+    }
+    if (req.person) {
+      throw createHttpError(403, 'You have no access to this folder');
+    }
     if (rootParam) {
       let decodedRoot;
       try {
@@ -102,13 +115,21 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
     };
   };
 
-  const resolveWorkspacePath = async (workspaceParam, relativeParam = '', rootParam) => {
-    const workspaceInfo = await ensureWorkspace(workspaceParam, rootParam);
+  const resolveWorkspacePath = async (req, workspaceParam, relativeParam = '', rootParam) => {
+    const workspaceInfo = await ensureWorkspace(req, workspaceParam, rootParam);
     const relativeSegments = sanitizeSegments(relativeParam);
     const absolutePath = path.resolve(workspaceInfo.workspaceRoot, ...relativeSegments);
     const relativeToWorkspace = path.relative(workspaceInfo.workspaceRoot, absolutePath);
     if (relativeToWorkspace.startsWith('..') || path.isAbsolute(relativeToWorkspace)) {
       throw createHttpError(400, 'Path escapes workspace');
+    }
+    if (workspaceInfo.project) {
+      // a link in a repository can lead anywhere
+      const [realRoot, realPath] = await Promise.all([workspaceInfo.workspaceRoot, absolutePath].map((item) => fs.promises.realpath(item).catch(() => '')));
+      const inside = realPath ? path.relative(realRoot, realPath) : '';
+      if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+        throw createHttpError(400, 'This link leads out of the project');
+      }
     }
     const relativePosix = relativeSegments.join('/');
     return {
@@ -122,7 +143,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
   router.get('/pinokio/fileview/*', asyncHandler(async (req, res) => {
     const workspaceParam = req.params[0] || '';
     const initialRelative = req.query.path || '';
-    const { workspaceRoot, workspaceLabel, workspaceSlug, relativePosix, absolutePath } = await resolveWorkspacePath(workspaceParam, initialRelative);
+    const { workspaceRoot, workspaceLabel, workspaceSlug, relativePosix, absolutePath } = await resolveWorkspacePath(req, workspaceParam, initialRelative);
     const initialPosixPath = relativePosix;
     const initialStats = await fs.promises.stat(absolutePath).catch(() => null);
     const initialType = initialStats ? (initialStats.isDirectory() ? 'directory' : initialStats.isFile() ? 'file' : null) : null;
@@ -162,7 +183,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
 
   router.get('/api/files/list', asyncHandler(async (req, res) => {
     const { workspace, path: relativeQuery } = req.query;
-    const { absolutePath, relativePosix, workspaceSlug } = await resolveWorkspacePath(workspace, relativeQuery, req.query.root);
+    const { absolutePath, relativePosix, workspaceSlug } = await resolveWorkspacePath(req, workspace, relativeQuery, req.query.root);
 
     const stats = await fs.promises.stat(absolutePath).catch(() => null);
     if (!stats) {
@@ -218,7 +239,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
 
   router.get('/api/files/read', asyncHandler(async (req, res) => {
     const { workspace, path: relativeQuery } = req.query;
-    const { absolutePath, relativePosix, workspaceSlug } = await resolveWorkspacePath(workspace, relativeQuery, req.query.root);
+    const { absolutePath, relativePosix, workspaceSlug } = await resolveWorkspacePath(req, workspace, relativeQuery, req.query.root);
 
     const stats = await fs.promises.stat(absolutePath).catch(() => null);
     if (!stats) {
@@ -261,7 +282,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
       throw createHttpError(400, 'File content must be a string');
     }
 
-    const { absolutePath, relativePosix, workspaceSlug } = await resolveWorkspacePath(workspace, relativePath, rootParam);
+    const { absolutePath, relativePosix, workspaceSlug, project } = await resolveWorkspacePath(req, workspace, relativePath, rootParam);
     const stats = await fs.promises.stat(absolutePath).catch(() => null);
     if (!stats) {
       throw createHttpError(404, 'File not found');
@@ -271,6 +292,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
     }
 
     await fs.promises.writeFile(absolutePath, content, 'utf8');
+    if (project) audit(req, `edited ${workspaceSlug}/${relativePosix}`);
     const updatedStats = await fs.promises.stat(absolutePath);
     res.json({
       workspace: workspaceSlug,
@@ -286,7 +308,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
       throw createHttpError(400, 'Path must be provided');
     }
 
-    const resolved = await resolveWorkspacePath(workspace, relativePath, rootParam);
+    const resolved = await resolveWorkspacePath(req, workspace, relativePath, rootParam);
     const { absolutePath, relativePosix, workspaceSlug } = resolved;
 
     if (!relativePosix) {
@@ -308,6 +330,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
     } else {
       throw createHttpError(400, 'Unsupported file type');
     }
+    if (resolved.project) audit(req, `deleted ${workspaceSlug}/${relativePosix}`);
 
     res.json({
       workspace: workspaceSlug,
@@ -331,7 +354,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
       throw createHttpError(400, 'Name cannot contain path separators');
     }
 
-    const resolved = await resolveWorkspacePath(workspace, relativePath, rootParam);
+    const resolved = await resolveWorkspacePath(req, workspace, relativePath, rootParam);
     const { absolutePath, relativePosix, workspaceSlug, workspaceRoot } = resolved;
 
     if (!relativePosix) {
@@ -365,6 +388,7 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists }) 
     }
 
     await fs.promises.rename(absolutePath, targetAbsolute);
+    if (resolved.project) audit(req, `renamed ${workspaceSlug}/${relativePosix} to ${sanitizedName}`);
 
     const targetStats = await fs.promises.stat(targetAbsolute);
     res.json({

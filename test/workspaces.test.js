@@ -94,7 +94,7 @@ test('what can not become a workspace says why, and leaves nothing behind', asyn
   const { root, project, projects, workspaces } = await setup(t)
   await assert.rejects(workspaces.create(project.id, ''), status(400, /Enter a branch/))
   for (const bad of ['-x', 'a b', '--detach', 'a..b']) await assert.rejects(workspaces.create(project.id, bad), status(400), bad)
-  await assert.rejects(workspaces.create(project.id, 'main'), status(400, /already/))
+  await assert.rejects(workspaces.create(project.id, 'main'), (error) => error.status === 409 && error.message.includes(`main is open already, in ${path.join(root, 'app')}.`))
   await assert.rejects(workspaces.create('unknown', 'x'), status(404))
   write(path.join(root, 'plain/a.txt'))
   await assert.rejects(workspaces.create((await projects.open(path.join(root, 'plain'))).id, 'x'), status(400, /not a git repository/i))
@@ -141,6 +141,27 @@ test('start, stop and status follow the shells of Pinokio', async (t) => {
   workspaces.stop(project.id, id)
   assert.deepEqual(shells.map((shell) => shell.id), ['shell/b', 'shell/c', 'shell/d'])
   assert.equal(again().get(project.id, id).command, 'npm run dev')
+})
+
+test('the folder of a project runs a command without a workspace', async (t) => {
+  const { root, folder, shells, project, projects, workspaces } = await setup(t)
+  const id = project.id
+  const main = await workspaces.inspect(workspaces.get(id, id))
+  assert.deepEqual([main.path, main.branch, main.main, main.running], [folder, 'main', true, false])
+  assert.equal((await workspaces.start(id, id, 'npm run dev')).running, true)
+  assert.equal(projects.get(id).command, 'npm run dev')
+  assert.deepEqual(workspaces.list(), [])
+  // somebody else's terminal in the same folder
+  shells.push({ id: 'shell/a', path: path.join(folder, 'src') })
+  workspaces.stop(id, id)
+  assert.deepEqual(shells.map((shell) => shell.id), ['shell/a'])
+  // never deleted
+  await assert.rejects(workspaces.delete(id, id, { force: true }), status(400))
+  assert.ok(fs.existsSync(path.join(folder, 'a.txt')))
+  // Git is not needed for this
+  write(path.join(root, 'plain/a.txt'))
+  const plain = await projects.open(path.join(root, 'plain'))
+  assert.equal((await workspaces.start(plain.id, plain.id, 'run')).running, true)
 })
 
 test('deleting keeps the branch, and asks before work is lost', async (t) => {
@@ -253,13 +274,15 @@ test('the routes create, run and delete, and answer only the pages of Pinokio', 
   const home = `/${all.project.id}`
   const { workspace } = await post(`${home}/workspaces`, { branch: 'x' })
   const at = `${home}/workspaces/${workspace.id}`
-  assert.equal((await post(`${home}/workspaces`, { branch: 'x' })).status, 400)
+  assert.equal((await post(`${home}/workspaces`, { branch: 'x' })).status, 409)
   assert.equal((await post(`${at}/start`, { command: 'run' })).workspace.running, true)
   assert.equal((await (await fetch(`${url}${at}/status`)).json()).workspace.running, true)
   assert.equal((await post(`${home}/remove`)).status, 409)
   let list = await page(home)
   assert.equal(list.querySelector(`a[href="/projects${at}"] .task-badge`).textContent, 'Running')
-  assert.deepEqual([...list.querySelectorAll('#project-branches option')].map((node) => node.value), ['main', 'x'])
+  // main and x are open already, so they are not offered
+  git(all.folder, 'branch', 'free')
+  assert.deepEqual([...(await page(home)).querySelectorAll('#project-branches option')].map((node) => node.value), ['free'])
   for (const headers of [{ Origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
     for (const to of [`${home}/workspaces`, `${at}/start`, `${at}/stop`, `${at}/delete`]) assert.equal((await post(to, { command: 'x', force: true }, headers)).status, 403)
     assert.equal((await fetch(url + at, { headers })).status, 403)

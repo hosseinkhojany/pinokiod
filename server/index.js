@@ -6736,6 +6736,8 @@ class Server {
       kernel: this.kernel,
       getTheme: () => this.theme,
       exists: (target) => this.exists(target),
+      projectFolder: (person, folder) => this.access.people.folder(person, folder),
+      audit: (req, what) => this.access.audit(req, what),
     });
     registerAppRoutes(this.app, {
       registry: this.appRegistry,

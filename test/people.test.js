@@ -16,6 +16,7 @@ const Store = require('../kernel/store')
 const Access = require('../server/lib/access')
 const Projects = require('../server/lib/projects')
 const Workspaces = require('../server/lib/workspaces')
+const registerFileRoutes = require('../server/routes/files')
 const registerPeopleRoutes = require('../server/routes/people')
 const registerProjectRoutes = require('../server/routes/projects')
 
@@ -28,7 +29,7 @@ async function setup(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const store = Object.assign(Object.create(Store.prototype), { root })
   fs.writeFileSync(path.join(root, 'config.json'), '{}')
-  const kernel = { homedir: root, store, peer: { peer_active: true }, shell: { shells: [], isPathWithin: Shells.prototype.isPathWithin } }
+  const kernel = { homedir: root, path: (...parts) => path.join(root, ...parts), store, peer: { peer_active: true }, shell: { shells: [], isPathWithin: Shells.prototype.isPathWithin } }
   const access = new Access({ kernel })
   const closed = []
   access.people.changed = (id) => closed.push(id)
@@ -52,6 +53,11 @@ async function setup(t) {
   const getPageContext = () => ({ theme: 'light', agent: 'web' })
   registerProjectRoutes(app, { kernel, projects, workspaces, getPageContext, audit: (req, what) => access.audit(req, what) })
   registerPeopleRoutes(app, { kernel, access, getPageContext })
+  registerFileRoutes(app, {
+    kernel, audit: (req, what) => access.audit(req, what), projectFolder: (person, folder) => access.people.folder(person, folder),
+    exists: async (folder) => fs.existsSync(folder),
+  })
+  app.use((error, req, res, next) => res.status(error.status || 500).json({ error: error.message }))
   app.get('/shell/:id', (req, res) => res.json({ id: req.params.id, query: req.query }))
   app.all('*', (req, res) => res.send('PINOKIO'))
   const server = http.createServer(app)
@@ -176,7 +182,8 @@ test('nothing of Pinokio is open to a developer or viewer but the named addresse
   }
   const base = '/projects/:id'
   assert.deepEqual([...open].sort(), [
-    `GET ${base}`, `GET ${base}/workspaces/:workspace`, `GET ${base}/workspaces/:workspace/status`, 'GET /shell/:id', 'GET /xterm_config',
+    'GET /api/files/list', 'GET /api/files/read', 'POST /api/files/delete', 'POST /api/files/rename', 'POST /api/files/save',
+    `GET ${base}`, `GET ${base}/workspaces/:workspace`, `GET ${base}/workspaces/:workspace/files`, `GET ${base}/workspaces/:workspace/status`, 'GET /shell/:id', 'GET /xterm_config',
     `POST ${base}/workspaces`, `POST ${base}/workspaces/:workspace/delete`, `POST ${base}/workspaces/:workspace/start`, `POST ${base}/workspaces/:workspace/stop`,
   ].sort())
   for (const [method, url] of [
@@ -233,6 +240,68 @@ test('the pages offer what the role can use', async (t) => {
   const project = (await ask(`/projects/${shop.id}`, { as: viewer })).page()
   assert.deepEqual(['[data-project-remove]', '[data-workspace-new]'].map((selector) => has(project, selector)), [false, false])
   assert.equal(has((await ask('/projects', { as: dev })).page(), '[data-project-dialog]'), false)
+})
+
+test('developers edit the files of their projects, without a workspace, and no others', async (t) => {
+  const all = await setup(t)
+  const { ask, root, shop, secret, open, hidden } = all
+  const [dev, viewer] = [add(all, 'developer', 'Dee'), add(all, 'viewer')]
+  fs.writeFileSync(path.join(shop.path, 'a.txt'), 'one')
+  fs.writeFileSync(path.join(secret.path, 'a.txt'), 'secret')
+  const encode = (folder) => Buffer.from(folder).toString('base64')
+  const query = (folder, file) => `?${new URLSearchParams({ workspace: 'x', root: encode(folder), path: file })}`
+  const get = (folder, file, as = dev) => ask(`/api/files/read${query(folder, file)}`, { as })
+  const post = (action, folder, body, as = dev) => ask(`/api/files/${action}`, { as, method: 'POST', body: { workspace: 'x', root: encode(folder), ...body } })
+  assert.equal((await get(shop.path, 'a.txt')).json().content, 'one')
+  assert.equal((await post('save', shop.path, { path: 'a.txt', content: 'two' })).status, 200)
+  assert.equal(fs.readFileSync(path.join(shop.path, 'a.txt'), 'utf8'), 'two')
+  assert.equal((await post('rename', shop.path, { path: 'a.txt', name: 'b.txt' })).status, 200)
+  assert.deepEqual((await ask(`/api/files/list${query(shop.path, '')}`, { as: dev })).json().entries.map((item) => item.name), ['b.txt'])
+  assert.equal((await ask(`/api/files/list${query(open.path, '')}`, { as: dev })).status, 200)
+  // the owner, who is not asked for a project
+  assert.equal((await ask(`/api/files/read${query(secret.path, 'a.txt')}`)).status, 200)
+  // folders of others, above, or not a project
+  for (const folder of [secret.path, hidden.path, root, path.join(shop.path, '..'), path.join(shop.path, '..', 'secret'), path.join(root, 'nope'), '']) {
+    assert.equal((await get(folder, 'a.txt')).status, 403, folder)
+    assert.equal((await post('save', folder, { path: 'a.txt', content: 'x' })).status, 403, folder)
+    assert.equal((await post('delete', folder, { path: 'a.txt' })).status, 403, folder)
+  }
+  assert.equal((await ask('/api/files/read?workspace=x&path=a.txt', { as: dev })).status, 403)
+  for (const file of ['../secret/a.txt', '..\\secret\\a.txt', 'x/../../secret/a.txt']) assert.equal((await get(shop.path, file)).status, 400, file)
+  // a link in the repository that leads out of it
+  fs.symlinkSync(secret.path, path.join(shop.path, 'link'), 'junction')
+  assert.equal((await get(shop.path, 'link/a.txt')).status, 400)
+  assert.equal((await post('save', shop.path, { path: 'link/a.txt', content: 'x' })).status, 400)
+  assert.equal((await post('delete', shop.path, { path: 'link' })).status, 400)
+  assert.equal(fs.readFileSync(path.join(secret.path, 'a.txt'), 'utf8'), 'secret')
+  // a viewer
+  assert.equal((await get(shop.path, 'b.txt', viewer)).status, 403)
+  assert.equal((await post('save', shop.path, { path: 'b.txt', content: 'x' }, viewer)).status, 403)
+  // the page of the editor
+  const page = (project, place, as) => ask(`/projects/${project}/workspaces/${place}/files`, { as })
+  assert.deepEqual([(await page(shop.id, shop.id, dev)).status, (await page(shop.id, shop.id, viewer)).status, (await page(secret.id, secret.id, dev)).status, (await page(shop.id, secret.id, dev)).status], [200, 403, 403, 404])
+  assert.equal((await page(shop.id, shop.id, dev)).text.includes('files-app-open-explorer"'), false)
+  assert.equal((await post('delete', shop.path, { path: 'b.txt' })).status, 200)
+  assert.deepEqual(all.people.recent().map(({ who, what }) => `${who}: ${what}`), ['Dee: deleted shop/b.txt', 'Dee: renamed shop/a.txt to b.txt', 'Dee: edited shop/a.txt'])
+})
+
+test('developers run commands and terminals in the folder of their project', async (t) => {
+  const all = await setup(t)
+  const { ask, people, shop, secret } = all
+  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer')]
+  const terminal = `shell/workspace-${shop.id}-terminal?session=${crypto.randomUUID()}`
+  const run = { method: 'kernel.bin.exec', mode: 'run', client: { cols: 80, rows: 24 } }
+  assert.deepEqual(people.socketRequest(dev, { ...run, id: terminal }), { ...run, id: terminal, path: shop.path, input: true })
+  assert.equal(people.socketRequest(viewer, { ...run, id: terminal }), null)
+  assert.equal(people.socketRequest(dev, { ...run, id: terminal.replace(shop.id, secret.id) }), null)
+  assert.equal((await ask(`/${terminal}`, { as: dev })).json().query.path, encodeURIComponent(shop.path))
+  assert.equal((await ask(`/${terminal}`, { as: viewer })).status, 403)
+  const page = (await ask(`/projects/${shop.id}`, { as: dev })).page()
+  assert.deepEqual([!!page.querySelector('[data-workspace-run]'), !!page.querySelector(`a[href^="/shell/workspace-${shop.id}-terminal"]`), !!page.querySelector(`a[href="/projects/${shop.id}/workspaces/${shop.id}/files"]`)], [true, true, true])
+  assert.equal((await ask(`/projects/${shop.id}`, { as: viewer })).page().querySelector('[data-workspace-run]'), null)
+  assert.equal((await ask(`/projects/${shop.id}/workspaces/${shop.id}/start`, { as: viewer, method: 'POST', body: { command: 'x' } })).status, 403)
+  assert.equal((await ask(`/projects/${shop.id}/workspaces/${shop.id}/delete`, { as: dev, method: 'POST', body: { force: true } })).ok, undefined)
+  assert.ok(fs.existsSync(shop.path))
 })
 
 // ---- shells --------------------------------------------------------------------
