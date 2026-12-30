@@ -25,6 +25,12 @@
     customClass: { confirmButton: "task-button danger", cancelButton: "task-button" },
   })).isConfirmed
 
+  const own = document.querySelector("[data-super-admin]")
+  if (own) own.addEventListener("submit", async (event) => {
+    event.preventDefault()
+    if (await ask("Change the code of the super admin?", "Your other devices that use the old code are signed out.", "Change code")) call("/super-admin/code", { code: own.querySelector("[name=code]").value })
+  })
+
   for (const form of document.querySelectorAll("[data-person]")) {
     const { person: id, personName: name } = form.dataset
     const role = form.querySelector("[name=role]")

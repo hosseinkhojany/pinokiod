@@ -2,6 +2,7 @@
 //
 //   GET  /people
 //   POST /people                 { name, role, projects }  -> { ok, person }
+//   POST /people/super-admin/code  { code }                -> { ok }
 //   POST /people/:id             { name, role, projects }  -> { ok, person }
 //   POST /people/:id/new-code    signs the person out      -> { ok, person }
 //   POST /people/:id/remove
@@ -26,7 +27,19 @@ module.exports = function registerPeopleRoutes(app, { kernel, access, getPageCon
 
   router.get("/", (req, res) => {
     const list = people.list().map((person) => ({ ...person, code: Access.readable(person.code) }))
-    res.render("people", { ...getPageContext(req), people: list, projects: kernel.store.get("projects") || [], recent: people.recent() })
+    res.render("people", { ...getPageContext(req), code: access.isSuperAdmin(req) ? access.code() : "", people: list, projects: kernel.store.get("projects") || [], recent: people.recent() })
+  })
+  router.post("/super-admin/code", (req, res) => {
+    if (!access.isSuperAdmin(req)) return res.status(403).json({ ok: false, error: "Only the super admin can change this code." })
+    const signedIn = access.who(req) === "signed in"
+    try {
+      access.setCode(req.body.code)
+      access.people.audit("Super admin", "changed the code of the super admin")
+      if (signedIn) access.remember(req, res, access.login().token)
+      res.json({ ok: true })
+    } catch (error) {
+      res.status(error.status || 500).json({ ok: false, error: error.message })
+    }
   })
   const names = (person) => (kernel.store.get("projects") || []).filter((project) => person.projects.includes(project.id)).map((project) => project.name)
   const rights = (person) => `${person.name}, ${person.role} of ${person.role === "admin" ? "everything" : names(person).join(", ") || "no projects"}`

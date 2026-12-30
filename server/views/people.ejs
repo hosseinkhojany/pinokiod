@@ -57,10 +57,24 @@
       <div class="task-status error" role="alert" data-people-error hidden></div>
       <section class="task-section">
         <div class="task-section-head"><h2 class="task-section-title">Roles</h2></div>
-        <p class="task-detail-meta"><strong>Admin</strong> can do everything here, also on this page.</p>
+        <p class="task-detail-meta"><strong>Super admin</strong> is you, the owner. Built in, with full access. Can't be removed.</p>
+        <p class="task-detail-meta"><strong>Admin</strong> can do everything here, also on this page, but does not see or change the code of the super admin.</p>
         <p class="task-detail-meta"><strong>Developer</strong> gets workspaces, commands and terminals in the chosen projects. Commands run as you on this computer and can read and change all your files. Give this role only to people you trust with that.</p>
         <p class="task-detail-meta"><strong>Viewer</strong> sees the chosen projects, their workspaces and what runs there. Viewers can't run or change anything.</p>
       </section>
+      <% if (code) { %>
+        <section class="task-section">
+          <div class="task-section-head"><h2 class="task-section-title">Super admin</h2></div>
+          <form class="task-grid" data-super-admin>
+            <p>Code: <strong><%= code %></strong> <span class="task-detail-meta">It stays the same until you change it. Give it to nobody.</span></p>
+            <label class="task-field">
+              <span class="task-label">Choose another code</span>
+              <input class="task-input" name="code" minlength="8" maxlength="40" placeholder="8 to 32 letters and digits" autocomplete="off" spellcheck="false" required>
+            </label>
+            <div class="task-actions"><button class="task-button" type="submit">Change code</button></div>
+          </form>
+        </section>
+      <% } %>
       <section class="task-section">
         <div class="task-section-head"><h2 class="task-section-title">On the list</h2></div>
         <% people.forEach((person) => { %>

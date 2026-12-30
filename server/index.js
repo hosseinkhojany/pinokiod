@@ -14269,7 +14269,7 @@ class Server {
       const allow_dns_creation = !!current_peer
       const peerAccess = await this.composePeerAccessPayload()
       res.render("network", {
-        access_code: this.access.code(),
+        access_code: this.access.isSuperAdmin(req) ? this.access.code() : "",
         static_routes,
         visibleStaticRoutes,
         showStaticRoutes,
@@ -16335,7 +16335,7 @@ class Server {
       res.json({
         status,
         ...network,
-        access_code: this.access.code(),
+        access_code: this.access.isSuperAdmin(req) ? this.access.code() : "",
         machine: peerInfo && peerInfo.name ? peerInfo.name : (this.kernel.peer && this.kernel.peer.name ? this.kernel.peer.name : ""),
         host: peerInfo && peerInfo.host ? peerInfo.host : "",
         shell: shellUrl ? {
@@ -16346,12 +16346,6 @@ class Server {
         routes,
         machines
       })
-    }))
-    this.app.post("/access/new-code", ex(async (req, res) => {
-      this.access.renew()
-      this.access.audit(req, "made a new access code")
-      this.socket.closeSignedIn()
-      res.json({ code: this.access.code() })
     }))
     this.app.get("/qr", ex(async (req, res) => {
       try {

@@ -128,6 +128,36 @@ test('each code signs in as its own person, and a changed code signs out', async
   assert.equal((await ask('/projects', { as: fresh })).status, 401)
 })
 
+test('the super admin is built in, with a code that stays until the owner changes it', async (t) => {
+  const all = await setup(t)
+  const { access, people, ask, closed, kernel } = all
+  const [admin, dev] = [add(all, 'admin'), add(all, 'developer')]
+  const code = access.code()
+  assert.equal(new Access({ kernel }).code(), code)
+  assert.throws(() => people.add({ name: 'Super  Admin', role: 'viewer' }), status(409))
+  for (const call of ['', '/new-code', '/remove']) assert.equal((await ask(`/people/super-admin${call}`, { method: 'POST', body: { name: 'x', role: 'viewer' } })).status, 404)
+  // shown to the owner only
+  const own = () => access.login()
+  assert.ok((await ask('/people')).text.includes(code))
+  assert.ok((await ask('/people', { as: own() })).text.includes(code))
+  const seen = await ask('/people', { as: admin })
+  assert.deepEqual([seen.status, seen.text.includes(code), !!seen.page().querySelector('[data-super-admin]')], [200, false, false])
+  const change = (value, as) => ask('/people/super-admin/code', { as, method: 'POST', body: { code: value } })
+  for (const as of [admin, dev]) assert.equal((await change('OWNCODE2027', as)).status, 403)
+  for (const [bad, expected] of [['short', 400], ['', 400], [undefined, 400], ['x'.repeat(33), 400], ['--------------', 400], [dev.code, 409]]) assert.equal((await change(bad)).status, expected, String(bad))
+  assert.equal(access.code(), code)
+  // the device that changes it stays signed in, the others do not
+  const before = own()
+  closed.length = 0
+  const answer = await change('own code 2027', before)
+  assert.equal(answer.status, 200)
+  assert.equal(/pinokio_access=([0-9a-f]+)/.exec(String(answer.headers['set-cookie']))[1], own().token)
+  assert.deepEqual([access.code(), closed], ['OWNCODE2027', ['super-admin']])
+  assert.deepEqual([(await ask('/people', { as: before })).status, (await ask('/people', { as: own() })).status, (await ask('/people', { as: admin })).status], [401, 200, 200])
+  assert.deepEqual(people.recent(1)[0].what, 'changed the code of the super admin')
+  assert.equal(fs.readFileSync(people.auditFile(), 'utf8').includes('OWNCODE'), false)
+})
+
 // ---- what is open ----------------------------------------------------------------
 test('nothing of Pinokio is open to a developer or viewer but the named addresses', async (t) => {
   const all = await setup(t)

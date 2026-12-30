@@ -50,7 +50,7 @@ class People {
   read({ name, role, projects } = {}, id) {
     const clean = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : ""
     if (!clean || clean.length > 60) throw fail(400, "Enter a name of up to 60 characters.")
-    if (this.list().some((item) => item.id !== id && item.name.toLowerCase() === clean.toLowerCase())) throw fail(409, `${clean} is on the list already.`)
+    if (clean.toLowerCase() === "super admin" || this.list().some((item) => item.id !== id && item.name.toLowerCase() === clean.toLowerCase())) throw fail(409, `${clean} is on the list already.`)
     if (!ROLES.includes(role)) throw fail(400, "Choose a role.")
     const known = (this.kernel.store.get("projects") || []).map((project) => project.id)
     return { name: clean, role, projects: known.filter((project) => Array.isArray(projects) && projects.includes(project)) }

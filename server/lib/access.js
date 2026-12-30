@@ -2,7 +2,7 @@
 //
 //   this computer   a program here, or a browser here that opened localhost
 //   remote          a device of the user that owns the Tailscale network: Tailscale says who asks
-//   signed in       any other device, after it entered the access code, or the code of an admin
+//   signed in       any other device, after it entered the code of the super admin or an admin
 //   person          a device with the code of a developer or viewer: only what people.js names
 //
 // Other devices can connect only while Home Server is on. A page of another website may not use
@@ -93,7 +93,10 @@ const newCode = () => ({
   code: Array.from({ length: CODE_LENGTH }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join(""),
   token: crypto.randomBytes(32).toString("hex"),
 })
-const readable = (code) => code.replace(/^(.{4})/, "$1-")
+const readable = (code) => (code.length === CODE_LENGTH ? code.replace(/^(.{4})/, "$1-") : code)
+const typed = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "")
+// The owner: built in, full access, not on the list of people and not removable
+const SUPER_ADMIN = { id: "super-admin", name: "Super admin", role: "admin" }
 
 class Access {
   constructor({ kernel }) {
@@ -105,31 +108,37 @@ class Access {
     return !!(this.kernel.peer && this.kernel.peer.peer_active)
   }
 
-  // ---- the code ------------------------------------------------------------
+  // ---- the code of the super admin ------------------------------------------
   // { code, token }: the code is typed once, the token is what the device's cookie then holds.
   // Kept in ~/.pinokio/config.json, outside the Pinokio home, whose files the server hands out.
   login() {
     if (!this.saved) {
       const saved = this.kernel.store.get(STORE_KEY)
-      this.saved = saved && /^[A-Z0-9]{8}$/.test(saved.code) && /^[0-9a-f]{64}$/.test(saved.token) ? saved : this.renew()
+      this.saved = saved && /^[A-Z0-9]{8,32}$/.test(saved.code) && /^[0-9a-f]{64}$/.test(saved.token) ? saved : this.keep(newCode())
     }
     return this.saved
   }
-  // A new code; every device that is signed in has to enter it
-  renew() {
-    this.saved = newCode()
-    this.kernel.store.set(STORE_KEY, this.saved)
-    return this.saved
+  keep(login) {
+    this.saved = login
+    this.kernel.store.set(STORE_KEY, login)
+    return login
+  }
+  // The code stays the same until the owner chooses another. That signs out the devices with the old one.
+  setCode(input) {
+    const code = typed(input)
+    if (code.length < CODE_LENGTH || code.length > 32) throw Object.assign(new Error("Use 8 to 32 letters and digits."), { status: 400 })
+    if (this.people.list().some((person) => same(code, person.code))) throw Object.assign(new Error("Somebody on the list has this code. Choose another."), { status: 409 })
+    this.keep({ ...newCode(), code })
+    this.people.changed(SUPER_ADMIN.id)
   }
   code() {
     return readable(this.login().code)
   }
-  // The person whose code this device entered: one of the list, { role: "admin" } for the access
-  // code, or null
+  // The person whose code this device entered: the super admin, one of the list, or null
   personOf(req) {
     const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?:;|$)`).exec(req.headers.cookie || "")
     if (!cookie) return null
-    if (same(cookie[1], this.login().token)) return { name: "Access code", role: "admin" }
+    if (same(cookie[1], this.login().token)) return SUPER_ADMIN
     return this.people.list().find((person) => same(cookie[1], person.token)) || null
   }
 
@@ -169,6 +178,20 @@ class Access {
     }
     const person = this.personOf(req)
     return person ? (person.role === "admin" ? "signed in" : "person") : ""
+  }
+  // Who may see and change the code of the super admin: an admin has all other rights, not this one
+  isSuperAdmin(req) {
+    const who = this.who(req)
+    return who === "this computer" || who === "remote" || (who === "signed in" && this.personOf(req) === SUPER_ADMIN)
+  }
+  // Keeps this device signed in
+  remember(req, res, token) {
+    res.cookie(COOKIE, token, {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: req.headers["x-forwarded-proto"] === "https",
+      maxAge: 180 * 24 * 60 * 60 * 1000,
+    })
   }
   // For the log
   nameOf(req) {
@@ -246,20 +269,15 @@ class Access {
       if (now - this.wrong.since > 60000) this.wrong = { count: 0, since: now }
       // shortcut: counted for all devices together, so one can lock the others out; count per device if that happens
       if (this.wrong.count >= WRONG_CODES_A_MINUTE) return res.status(429).send(loginPage(next, "Too many wrong codes. Wait a minute, then try again."))
-      const code = String(req.body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "")
-      const found = [{ name: "Access code", ...this.login() }, ...this.people.list()].find((item) => same(code, item.code))
+      const code = typed(req.body.code)
+      const found = [{ ...SUPER_ADMIN, ...this.login() }, ...this.people.list()].find((item) => same(code, item.code))
       if (!found) {
         this.wrong.count += 1
         this.audit(req, "entered a wrong code")
         return res.status(401).send(loginPage(next, "This code is not right."))
       }
       this.people.audit(found.name, "signed in")
-      res.cookie(COOKIE, found.token, {
-        httpOnly: true,
-        sameSite: "strict",
-        secure: req.headers["x-forwarded-proto"] === "https",
-        maxAge: 180 * 24 * 60 * 60 * 1000,
-      })
+      this.remember(req, res, found.token)
       res.redirect(303, next)
     })
     router.post(LOGOUT_PATH, (req, res) => {

@@ -18,12 +18,6 @@ class Socket {
     }
     return "unknown"
   }
-  // for a new access code: these connections were opened with the old one
-  closeSignedIn() {
-    for (const ws of this.wss.clients) {
-      if (ws._signedIn) ws.terminate()
-    }
-  }
   // the rights of this person changed: what is open was opened with the old ones
   closePerson(id) {
     for (const ws of this.wss.clients) {
@@ -181,7 +175,6 @@ class Socket {
                     request.url;
       ws._origin = request.headers.origin;
       const who = access.who(request)
-      ws._signedIn = who === "signed in"
       // a developer, a viewer, or an admin who can stop being one
       ws._person = who === "person" || who === "signed in" ? access.personOf(request) : null
       ws.on('close', () => {

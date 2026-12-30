@@ -212,12 +212,13 @@ test('another device enters the code once', async (t) => {
 
   // kept over a restart
   assert.equal(new Access({ kernel: { store: { get: (key) => saved[key] } } }).code(), access.code())
-  // a new code signs everybody out
+  // another code signs the devices with the old one out
   const old = access.code()
-  access.renew()
-  assert.notEqual(access.code(), old)
+  access.setCode('my own code 2027')
+  assert.equal(access.code(), 'MYOWNCODE2027')
   assert.equal((await ask('/p/app', { headers: signedIn })).status, 401)
   assert.equal((await enter(old)).status, 401)
+  assert.equal((await enter('My-Own-Code-2027')).status, 303)
 })
 
 test('the code can not be guessed, and does not lead to another website', async (t) => {
