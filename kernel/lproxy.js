@@ -33,6 +33,9 @@ class Lproxy {
     let o = Object.assign({
       target: url,
       ws: true,
+      // so that Pinokio can tell a visitor from this computer (server/lib/access.js)
+      xfwd: true,
+      headers: { "x-pinokio-router": "1" },
 //      changeOrigin: true,
 //      localAddress: '0.0.0.0',
     },  options)

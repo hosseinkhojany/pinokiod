@@ -301,7 +301,8 @@ class Git {
       const pathVal = this.normalizeRepoPath(repo.path)
       let remote = typeof repo.remote === "string" && repo.remote.length > 0 ? repo.remote : null
       if (!remote) remote = typeof repo.repo === "string" && repo.repo.length > 0 ? repo.repo : null
-      const commit = typeof repo.commit === "string" && repo.commit.length > 0 ? repo.commit : null
+      // a snapshot can come from someone else, and this goes into a shell command
+      const commit = typeof repo.commit === "string" && /^[0-9a-f]{7,64}$/i.test(repo.commit) ? repo.commit : null
       const entry = {
         path: pathVal,
         remote,
@@ -810,6 +811,7 @@ class Git {
       const remote = mainRepo.remote
       const commit = mainRepo.commit
       try {
+        Util.assertGitUrl(remote)
         await this.kernel.exec({
           message: [`git clone ${remote} "${workspaceName}"`],
           path: apiRoot

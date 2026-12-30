@@ -22,6 +22,7 @@ class Connector extends Processor {
           "set": {
             "Host": ["{http.request.host}"],
             "X-Forwarded-Proto": ["{http.request.header.X-Forwarded-Proto}"],
+            "X-Pinokio-Router": ["1"], // see server/lib/access.js
             //"X-Forwarded-Proto": ["{http.request.scheme}"],
             //"X-Forwarded-Proto": ["https"],
             //"X-Forwarded-Host": ["{http.request.host}"]

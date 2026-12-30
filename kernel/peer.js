@@ -161,7 +161,8 @@ class PeerDiscovery {
   async notify_refresh() {
     // notify all peers of the current host info
     if (this.info) {
-      let info = this.info[this.host]
+      // not the scripts' variables: they can hold secrets, and a peer does not use them
+      let { memory, ...info } = this.info[this.host] || {}
       let peer_array = Array.from(this.peers)
       for(let host of peer_array) {
         if (this.host !== host) {
@@ -532,8 +533,8 @@ class PeerDiscovery {
     let info = await this._refresh(host)
     if (info) {
       this.info[host] = {
-        host,
-        ...info
+        ...info,
+        host
       }
     }
     this.refreshing = false
@@ -557,9 +558,10 @@ class PeerDiscovery {
       for(let i=0; i<peer_info.length; i++) {
         let peer = peer_info[i]
         if (peer) {
-          this.info[peer.host] = {
-            host: peer.host,
-            ...peer
+          // the address it answered at, not the one it claims: that could be this computer's
+          this.info[refresh_peers[i]] = {
+            ...peer,
+            host: refresh_peers[i]
           }
         } else {
 //          let host = refresh_peers[i]

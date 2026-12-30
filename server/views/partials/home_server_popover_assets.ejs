@@ -847,6 +847,12 @@ body.dark .home-server-popover__qr-close:focus-visible {
         </div>
       </div>`
   }
+  const accessCodeHtml = (code) => (code ? `
+      <div class="home-server-popover__section">
+        <div class="home-server-popover__section-label">Access code</div>
+        <div class="home-server-popover__app-name">${escapeHtml(code)}</div>
+        <div class="home-server-popover__empty-copy">Other devices enter this code once.</div>
+      </div>` : "")
   const appsHtml = (apps) => {
     const rows = Array.isArray(apps) ? apps : []
     if (rows.length === 0) {
@@ -1009,6 +1015,7 @@ body.dark .home-server-popover__qr-close:focus-visible {
     return `
       ${renderHeader(data)}
       ${shellHtml(data.shell)}
+      ${accessCodeHtml(data.access_code)}
       <div class="home-server-popover__divider"></div>
       ${appsHtml(data.apps)}
       ${routeSection ? `<div class="home-server-popover__divider"></div>${routeSection}` : ""}

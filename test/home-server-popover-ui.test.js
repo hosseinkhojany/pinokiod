@@ -32,6 +32,7 @@ async function createHarness() {
     interval: null,
     payload: {
       status: "on",
+      access_code: "ABCD-2345",
       apps: [{
         id: "maestro",
         name: "Maestro",
@@ -101,6 +102,7 @@ test("Home Server polling refreshes content without closing an open QR preview",
   assert.equal(panel.querySelector("[data-home-server-qr-preview]"), preview)
   assert.equal(qrButton.isConnected, false)
   assert.match(panelContent.textContent, /Syncthing refreshed/)
+  assert.match(panelContent.textContent, /Access code\s+ABCD-2345/)
 
   preview.querySelector("[data-home-server-qr-close]").click()
   const refreshedQrButton = panelContent.querySelector('[data-home-server-qr="http://192.168.1.10:42006"]')

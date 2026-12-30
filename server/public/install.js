@@ -252,6 +252,14 @@ const finalizeLegacyTaskDownload = async (payload) => {
 const install = async (name, url, term, socket, options) => {
   console.log("options", options)
   const n = new N()
+  // these go into a shell command, and the link that opened this page can come from any website
+  if (![url, name, (options && options.branch) || "main"].every((value) => /^[\w.~/][\w.~/:@%+=,#?-]*$/.test(value))) {
+    n.Noty({
+      text: "The address, branch or folder name has characters that are not allowed.",
+      timeout: 6000
+    })
+    return
+  }
   const normalizedPath = options && options.path ? normalizeInstallPath(options.path) : null
   const isTaskInstall = normalizedPath === TASKS_INSTALL_RELATIVE_PATH
   const targetPath = normalizedPath ? `~/${normalizedPath}` : `~/${DEFAULT_INSTALL_RELATIVE_PATH}`

@@ -14,7 +14,6 @@ const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const mime = require('mime-types')
 const httpserver = require('http');
-const cors = require('cors');
 const path = require("path")
 const fs = require('fs');
 const os = require('os')
@@ -33,6 +32,7 @@ const registerGithubAuthRoutes = require('./routes/github_auth')
 const registerGitPageRoutes = require('./routes/git_page')
 const registerProjectRoutes = require('./routes/projects')
 const AppRunTabs = require('./lib/app_run_tabs')
+const Access = require('./lib/access')
 const ServerAutolaunch = require('./autolaunch')
 const Git = require("../kernel/git")
 const TerminalApi = require('../kernel/api/terminal')
@@ -179,6 +179,7 @@ class Server {
     this.port = DEFAULT_PORT
 //    this.port = config.port
     this.kernel = new Kernel(config.store)
+    this.access = new Access({ kernel: this.kernel })
 //    this.tunnels = {}
     this.version = {
       pinokiod: packagejson.version,
@@ -6612,6 +6613,8 @@ class Server {
 
     this.started = false
     this.app = express();
+    // first: nothing below may answer a visitor it refuses
+    this.app.use(this.access.routes())
     this.app.use((req, res, next) => {
       res.locals.vaultEnabled = !!(this.kernel.vault && this.kernel.vault.enabled)
       res.locals.vaultAutomaticSupported = !!(
@@ -6621,10 +6624,6 @@ class Server {
       res.locals.pinokioHome = this.kernel.homedir || ""
       next()
     })
-    this.app.use(cors({
-      origin: '*'
-    }));
-
     this.app.use((req, res, next) => {
       const userAgent = req.get('User-Agent') || '';
       if (userAgent.includes("Pinokio")) {
@@ -7370,8 +7369,14 @@ class Server {
         res.status(400).json({ ok: false, error: "Missing parameters" })
         return
       }
-      if (folder.includes('/') || folder.includes('\\')) {
+      if (!isValidTerminalWorkspaceName(folder)) {
         res.status(400).json({ ok: false, error: "Invalid folder name" })
+        return
+      }
+      try {
+        Util.assertGitUrl(remote)
+      } catch (error) {
+        res.status(error.status).json({ ok: false, error: error.message })
         return
       }
       const apiRoot = this.kernel.path("api")
@@ -7387,10 +7392,9 @@ class Server {
       }
       await fs.promises.mkdir(apiRoot, { recursive: true }).catch(() => {})
       if (snapshotId === 'latest') {
-        const safeRemote = remote.replace(/"/g, '\\"')
         try {
           await this.kernel.exec({
-            message: [`git clone "${safeRemote}" "${folder}"`],
+            message: [`git clone "${remote}" "${folder}"`],
             path: apiRoot,
             env: { ...NON_INTERACTIVE_GIT_ENV }
           }, () => {})
@@ -9251,6 +9255,7 @@ class Server {
       if (!rawValue) {
         return ""
       }
+      Util.assertGitUrl(rawValue)
       return rawValue
     }
     const cloneLauncherRemoteRepo = async ({ rootDir, folderName, ref }) => {
@@ -14256,6 +14261,7 @@ class Server {
       const allow_dns_creation = !!current_peer
       const peerAccess = await this.composePeerAccessPayload()
       res.render("network", {
+        access_code: this.access.code(),
         static_routes,
         visibleStaticRoutes,
         showStaticRoutes,
@@ -15700,16 +15706,23 @@ class Server {
       this.kernel.peer.kill(req.body.host)
     }))
     this.app.post("/pinokio/peer/refresh", ex(async (req, res) => {
+      // A computer speaks for itself only: with the address of this one it could open ports here
+      const host = this.access.addressOf(req)
+      if (!this.kernel.peer._isLocalLAN(host) || host === this.kernel.peer.host || !req.body || typeof req.body.name !== "string") {
+        res.status(400).json({ changed: false })
+        return
+      }
+      const info = { ...req.body, host }
       // refresh and broadcast
-      let new_config = JSON.stringify(req.body)
-      let old_config = JSON.stringify(this.kernel.peer.info[req.body.host])
+      let new_config = JSON.stringify(info)
+      let old_config = JSON.stringify(this.kernel.peer.info[host])
       let changed
       if (old_config !== new_config) {
         changed = true
       } else {
         changed = false
       }
-      this.kernel.peer.refresh_info(req.body)
+      this.kernel.peer.refresh_info(info)
       await this.kernel.refresh()
       // if the submitted info is the same, do not refresh
       if (changed) {
@@ -16314,6 +16327,7 @@ class Server {
       res.json({
         status,
         ...network,
+        access_code: this.access.code(),
         machine: peerInfo && peerInfo.name ? peerInfo.name : (this.kernel.peer && this.kernel.peer.name ? this.kernel.peer.name : ""),
         host: peerInfo && peerInfo.host ? peerInfo.host : "",
         shell: shellUrl ? {
@@ -16324,6 +16338,11 @@ class Server {
         routes,
         machines
       })
+    }))
+    this.app.post("/access/new-code", ex(async (req, res) => {
+      this.access.renew()
+      this.socket.closeSignedIn()
+      res.json({ code: this.access.code() })
     }))
     this.app.get("/qr", ex(async (req, res) => {
       try {
@@ -16398,8 +16417,9 @@ class Server {
 
 
     this.app.get("/pinokio/peer", ex(async (req, res) => {
-      let current_peer_info = await this.kernel.peer.current_host()
-      res.json(current_peer_info)
+      // another Pinokio asks this without signing in: not the scripts' variables, which can hold secrets
+      const { memory, ...info } = await this.kernel.peer.current_host()
+      res.json(this.access.who(req) ? { ...info, memory } : info)
     }))
     this.app.get("/pinokio/memory", ex((req, res) => {
       let filepath = req.query.filepath
@@ -17331,6 +17351,9 @@ class Server {
 
     // install
     this.server = httpserver.createServer(this.app);
+    this.server.on("connection", (socket) => {
+      if (!this.access.accepts(socket)) socket.destroy()
+    })
     this.socket = new Socket(this)
     await new Promise((resolve, reject) => {
       this.listening = this.server.listen(this.port, () => {

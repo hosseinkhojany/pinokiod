@@ -427,20 +427,7 @@ const run = (cmd, cwd, kernel) => {
   }
 }
 const openURL = (url) => {
-  const platform = os.platform()
-  let command;
-  if (platform === 'darwin') {
-    command = `open "${url}"`; // macOS
-  } else if (platform === 'win32') {
-    command = `start "" "${url}"`; // Windows
-  } else {
-    command = `xdg-open "${url}"`; // Linux
-  }
-  try {
-    child_process.exec(command);
-  } catch (err) {
-    console.warn('[Util.openURL] exec failed:', err && err.message ? err.message : err)
-  }
+  openURI(url)
 }
 const openURI = async (uri) => {
   const platform = os.platform()
@@ -501,112 +488,57 @@ const openURI = async (uri) => {
     }
   }
 }
-const openfs = (dirPath, options, kernel) => {
-  let command = '';
+// Shows a file or folder ("view") or opens it ("open") with the program the system has for it.
+// The path is passed on as it is, not through a shell: a folder name can hold a command.
+const openPath = (target, mode) => {
   const platform = os.platform()
-  console.log("openfs", dirPath, options)
-  if (options && (options.command || options.action)) {
-    let mode = "view"
-    if (options.command) {
-      mode = options.command
-    } else if (options.action) {
-      mode = options.action
-    }
-    console.log("> mode", mode)
-    if (mode === "view") {
-      switch (platform) {
-        case 'darwin':
-          command = `open -R "${dirPath}"`;
-          break;
-        case 'win32':
-          command = `explorer /select,"${dirPath}" & timeout /t 1 >nul`;
-          break;
-        default:
-          command = `xdg-open "${dirPath}"`;
-          break;
-      }
-      try {
-        child_process.exec(command)
-      } catch (err) {
-        console.warn('[Util.openfs] exec(view) failed:', err && err.message ? err.message : err)
-      }
-    } else if (mode === "open") {
-      switch (platform) {
-        case 'darwin':
-          command = `open "${dirPath}"`;
-          break;
-        case 'win32':
-          command = `explorer "${dirPath}"`;
-          break;
-        default:
-          command = `xdg-open "${dirPath}"`;
-          break;
-      }
-      try {
-        child_process.exec(command)
-      } catch (err) {
-        console.warn('[Util.openfs] exec(open) failed:', err && err.message ? err.message : err)
-      }
-    } else {
-      command = `${mode} "${dirPath}"`
-      console.log("> command", command)
-      if (kernel) {
-        try {
-          kernel.exec({
-            message: command,
-          }, (e) => {
-            process.stdout.write(e.raw)
-          }).then(() => {
-            console.log("DONE")
-          }).catch((err) => {
-            console.warn('[Util.openfs] kernel.exec(custom) failed:', err && err.message ? err.message : err)
-          })
-        } catch (err) {
-          console.warn('[Util.openfs] spawn(custom) failed:', err && err.message ? err.message : err)
-        }
-      } else {
-        try {
-          child_process.exec(command)
-        } catch (err) {
-          console.warn('[Util.openfs] exec(custom) failed:', err && err.message ? err.message : err)
-        }
-      }
-    }
+  let child
+  if (platform === 'win32') {
+    // explorer reads its own quotes, so node must not add any
+    const quoted = `"${target}"`
+    child = spawn('explorer.exe', [mode === 'view' ? `/select,${quoted}` : quoted], { windowsVerbatimArguments: true, stdio: 'ignore' })
+  } else if (platform === 'darwin') {
+    child = spawn('open', mode === 'view' ? ['-R', target] : [target], { stdio: 'ignore' })
   } else {
-    let mode = "view"
-    if (options && options.mode) {
-      mode = options.mode
-    }
-    if (mode === "view") {
-      switch (platform) {
-        case 'darwin':
-          command = `open -R "${dirPath}"`;
-          break;
-        case 'win32':
-          command = `explorer /select,"${dirPath}" & timeout /t 1 >nul`;
-          break;
-        default:
-          command = `xdg-open "${dirPath}"`;
-          break;
-      }
-    } else if (mode === "open") {
-      switch (platform) {
-        case 'darwin':
-          command = `open "${dirPath}"`;
-          break;
-        case 'win32':
-          command = `explorer "${dirPath}"`;
-          break;
-        default:
-          command = `xdg-open "${dirPath}"`;
-          break;
-      }
-    }
-    try {
-      child_process.exec(command)
-    } catch (err) {
-      console.warn('[Util.openfs] exec(default) failed:', err && err.message ? err.message : err)
-    }
+    child = spawn('xdg-open', [target], { stdio: 'ignore' })
+  }
+  child.on('error', (err) => console.warn('[Util.openfs] failed:', err.message))
+}
+const openfs = (dirPath, options, kernel) => {
+  console.log("openfs", dirPath, options)
+  const mode = (options && (options.command || options.action || options.mode)) || "view"
+  if (mode === "view" || mode === "open") {
+    openPath(dirPath, mode)
+    return
+  }
+  if (!options.command && !options.action) {
+    return
+  }
+  // a program the caller names, such as an editor
+  const target = String(dirPath)
+  if (os.platform() === 'win32' && target.includes('"')) {
+    console.warn('[Util.openfs] not a Windows path:', target)
+    return
+  }
+  const quoted = os.platform() === 'win32' ? `"${target}"` : `'${target.replace(/'/g, "'\\''")}'`
+  const command = `${mode} ${quoted}`
+  console.log("> command", command)
+  if (kernel) {
+    kernel.exec({ message: command }, (e) => {
+      process.stdout.write(e.raw)
+    }).catch((err) => {
+      console.warn('[Util.openfs] kernel.exec(custom) failed:', err && err.message ? err.message : err)
+    })
+  } else {
+    child_process.exec(command)
+  }
+}
+// Most clones run `git clone <url>` in a shell, where quotes do not stop $( ) or a "
+const assertGitUrl = (url) => {
+  if (!/^[\w.~/][\w.~/:@%+=,#?-]*$/.test(url) || url.includes("::")) {
+    const error = new Error("This Git URL has characters that are not allowed.")
+    error.status = 400
+    throw error
   }
 }
 const parse_env_detail = async (filename) => {
@@ -1269,6 +1201,7 @@ module.exports = {
   run,
   openURI,
   openURL,
+  assertGitUrl,
   u2p,
   p2u,
   log,

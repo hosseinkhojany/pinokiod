@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const git = require("isomorphic-git");
+const Util = require("../../kernel/util");
 
 const TASK_INDEX_VERSION = 1;
 const TASK_INDEX_FILENAME = "index.json";
@@ -691,6 +692,7 @@ function createTaskPackageService({ kernel }) {
       error.status = 400;
       throw error;
     }
+    Util.assertGitUrl(rawRef);
     const existing = await findTaskIndexEntryByRef(rawRef);
     if (existing && existing.entry) {
       const existingDir = taskDirForId(existing.entry.id);

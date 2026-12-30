@@ -18,6 +18,12 @@ class Socket {
     }
     return "unknown"
   }
+  // for a new access code: these connections were opened with the old one
+  closeSignedIn() {
+    for (const ws of this.wss.clients) {
+      if (ws._signedIn) ws.terminate()
+    }
+  }
   inferLaunchSource(ws, req) {
     const fromReq = this.normalizeLaunchSource(req && req.source ? req.source : "")
     if (fromReq !== "unknown") {
@@ -137,7 +143,12 @@ class Socket {
     this.parent = parent
     this.server = parent.server
 //    this.kernel = parent.kernel
-    const wss = new WebSocket.Server({ server: this.parent.server })
+    const access = this.parent.access
+    const wss = new WebSocket.Server({
+      server: this.parent.server,
+      verifyClient: ({ req }) => !access.refusal(req)
+    })
+    this.wss = wss
     this.localDeviceIds = new Set()
     this.localAddresses = new Set()
     try {
@@ -163,6 +174,7 @@ class Socket {
                     (request.headers['x-forwarded-host'] || request.headers.host) +
                     request.url;
       ws._origin = request.headers.origin;
+      ws._signedIn = access.who(request) === "signed in"
       ws.on('close', () => {
         this.subscriptions.forEach((set, eventName) => {
           if (!set) {

@@ -68,7 +68,8 @@ class LocalhostHomeRouter {
                           "set": {
                             "Host": ["{http.request.host}"],
                             "X-Forwarded-Proto": ["https"],
-                            "X-Forwarded-Host": ["{http.request.host}"]
+                            "X-Forwarded-Host": ["{http.request.host}"],
+                            "X-Pinokio-Router": ["1"] // see server/lib/access.js
                           }
                         },
                         "response": {

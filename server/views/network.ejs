@@ -1784,6 +1784,11 @@ document.addEventListener('DOMContentLoaded', function() {
             <input id='name' class='task-input' type='text' value="<%=name%>">
           </div>
         </div>
+        <div class='config-row'>
+          <div class='label'>Access code</div>
+          <div><strong id='access-code' role='status'><%=access_code%></strong> <button type='button' class='task-button' id='new-access-code'>New code</button></div>
+          <p class='task-section-subcopy'>Other devices enter this code once. After that they can do everything in Pinokio, including running commands on this computer. A new code signs all of them out.</p>
+        </div>
       </div>
         <div class='advanced'>
           <!--
@@ -1852,6 +1857,10 @@ document.addEventListener('DOMContentLoaded', function() {
   <%- include('partials/main_sidebar', { selected: 'network' }) %>
 </main>
 <script>
+document.querySelector("#new-access-code").addEventListener("click", async () => {
+  const response = await fetch("/access/new-code", { method: "post" })
+  if (response.ok) document.querySelector("#access-code").textContent = (await response.json()).code
+})
 let interval
 const dnsCwd = "<%- typeof cwd !== 'undefined' ? JSON.stringify(cwd).slice(1, -1) : '' %>"
 const dnsModalTemplate = document.querySelector('#dns-modal-template')

@@ -228,7 +228,8 @@ class Router {
     this.localhost_static_router.handle()
     for(let host in this.kernel.peer.info) {
       let info = this.kernel.peer.info[host]
-      if (info.rewrite_mapping) {
+      // these serve folders of this computer, so another one may not name them
+      if (host === this.kernel.peer.host && info.rewrite_mapping) {
         for(let name in info.rewrite_mapping) {
           this.peer_static_router.handle(info.rewrite_mapping[name])
         }
