@@ -31,6 +31,7 @@ const registerAppRoutes = require('./routes/apps')
 const registerConnectRoutes = require('./routes/connect')
 const registerGithubAuthRoutes = require('./routes/github_auth')
 const registerGitPageRoutes = require('./routes/git_page')
+const registerProjectRoutes = require('./routes/projects')
 const AppRunTabs = require('./lib/app_run_tabs')
 const ServerAutolaunch = require('./autolaunch')
 const Git = require("../kernel/git")
@@ -12646,6 +12647,10 @@ class Server {
       })
     })
     registerGitPageRoutes(this.app, {
+      kernel: this.kernel,
+      getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
+    })
+    registerProjectRoutes(this.app, {
       kernel: this.kernel,
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
     })

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= project.name %></title>
+  <link href="/css/fontawesome.min.css" rel="stylesheet">
+  <link href="/css/solid.min.css" rel="stylesheet">
+  <link href="/css/brands.min.css" rel="stylesheet">
+  <link href="/noty.css" rel="stylesheet">
+  <link href="/style.css" rel="stylesheet">
+  <link href="/task-launcher.css" rel="stylesheet">
+  <link href="/home-shell.css" rel="stylesheet">
+  <% if (agent === "electron") { %>
+    <link href="/electron.css" rel="stylesheet"/>
+  <% } %>
+</head>
+<body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
+  <%- include('partials/app_navheader', { agent }) %>
+  <main>
+  <div class="task-container">
+  <section class="task-shell" data-project-id="<%= project.id %>" data-project-name="<%= project.name %>" data-project-path="<%= project.path %>">
+    <header class="task-shell-header">
+      <div class="task-shell-header-main">
+        <h1 class="task-title"><%= project.name %></h1>
+        <p class="task-description"><code><%= project.path %></code></p>
+      </div>
+      <div class="task-header-actions">
+        <a class="task-link-button" href="/projects"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>All projects</span></a>
+        <button class="task-button danger" type="button" data-project-remove>Remove from list</button>
+      </div>
+    </header>
+    <div class="task-shell-body">
+      <% if (project.missing) { %>
+        <%# No terminal or editor here: opening a shell would make the folder again %>
+        <div class="task-status error">Folder not found. It was moved, renamed or deleted, or Pinokio may not read it.</div>
+      <% } else { %>
+        <section class="task-section">
+          <div class="task-section-head"><h2 class="task-section-title">Open in</h2></div>
+          <div class="task-actions" data-project-tools>
+            <button class="task-button home-shell-button" type="button" data-shell-folder="<%= project.path %>" data-shell-name="<%= project.name %>" aria-haspopup="menu" aria-expanded="false">
+              <i class="fa-solid fa-terminal" aria-hidden="true"></i> Terminal
+            </button>
+            <button class="task-button" type="button" data-project-reveal>
+              <i class="fa-solid fa-folder-open" aria-hidden="true"></i> File explorer
+            </button>
+          </div>
+        </section>
+        <section class="task-section">
+          <div class="task-section-head"><h2 class="task-section-title">Details</h2></div>
+          <% if (project.kinds.length || project.launcher) { %>
+            <div class="task-badge-row">
+              <% project.kinds.forEach((kind) => { %><span class="task-badge task-badge-neutral"><%= kind %></span><% }) %>
+              <% if (project.launcher) { %><span class="task-badge task-badge-accent" title="This folder has a pinokio.js. It was not run.">Pinokio launcher</span><% } %>
+            </div>
+          <% } %>
+          <% if (project.git) { %>
+            <p class="task-detail-meta"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> <%= project.branch || "No branch checked out" %></p>
+            <p class="task-detail-meta task-detail-meta-item"><%= project.remote ? `Remote: ${project.remote}` : "No remote" %></p>
+          <% } else { %>
+            <p class="task-detail-meta">Not a Git repository</p>
+          <% } %>
+        </section>
+      <% } %>
+      <div class="task-status error" role="alert" data-project-error hidden></div>
+    </div>
+  </section>
+  </div>
+  <%- include('partials/main_sidebar', { selected: 'projects' }) %>
+  </main>
+  <%- include('partials/app_common_scripts') %>
+  <script src="/home-shell.js"></script>
+  <script src="/projects.js"></script>
+</body>
+</html>

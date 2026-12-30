@@ -14,6 +14,11 @@ function restoreEnv(name, value) {
   }
 }
 
+test('file picker fails, and does not end Pinokio, when its Python is not installed', async () => {
+  const kernel = { platform: 'linux', path: (target) => path.join(os.tmpdir(), 'pinokio-not-installed', target) }
+  await assert.rejects(Util.filepicker({ params: {} }, () => {}, kernel), /ENOENT/)
+})
+
 test('file picker isolates its managed Python from external packages', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pinokio-filepicker-python-env-'))
   const pickerPath = path.join(root, 'picker.js')

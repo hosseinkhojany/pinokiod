@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Projects</title>
+  <link href="/css/fontawesome.min.css" rel="stylesheet">
+  <link href="/css/solid.min.css" rel="stylesheet">
+  <link href="/css/brands.min.css" rel="stylesheet">
+  <link href="/noty.css" rel="stylesheet">
+  <link href="/style.css" rel="stylesheet">
+  <link href="/task-launcher.css" rel="stylesheet">
+  <% if (agent === "electron") { %>
+    <link href="/electron.css" rel="stylesheet"/>
+  <% } %>
+</head>
+<body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
+  <%- include('partials/app_navheader', { agent }) %>
+  <main>
+  <div class="task-container">
+  <section class="task-shell">
+    <header class="task-shell-header">
+      <div class="task-shell-header-main">
+        <h1 class="task-title">Projects</h1>
+        <p class="task-description">Source folders on this computer. Adding one never runs or changes anything in it.</p>
+      </div>
+      <div class="task-header-actions">
+        <button class="task-link-button primary" type="button" data-project-add>
+          <i class="fa-solid fa-folder-open" aria-hidden="true"></i>
+          <span>Open / Clone Project</span>
+        </button>
+      </div>
+    </header>
+    <div class="task-shell-body">
+      <section class="task-section">
+        <% if (!items.length) { %>
+          <div class="task-empty-state">
+            <p class="task-empty-copy">No projects yet. Open a folder or clone a Git repository to start.</p>
+          </div>
+        <% } else { %>
+          <div class="task-list">
+            <% items.forEach((item) => { %>
+              <a class="task-list-item task-list-link" href="/projects/<%= item.id %>">
+                <div class="task-list-copy">
+                  <div class="task-list-title-row">
+                    <div class="task-list-title"><%= item.name %></div>
+                    <% if (item.missing) { %><span class="task-badge task-badge-warning">Folder not found</span><% } %>
+                  </div>
+                  <p class="task-list-meta"><%= item.path %></p>
+                  <% if (item.branch) { %><p class="task-list-status"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> <%= item.branch %></p><% } %>
+                </div>
+                <div class="task-list-open" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></div>
+              </a>
+            <% }) %>
+          </div>
+        <% } %>
+      </section>
+    </div>
+  </section>
+  </div>
+
+  <div class="task-tool-sheet-layer" data-project-dialog data-open="<%= add ? '1' : '' %>" hidden>
+    <div class="task-tool-sheet-backdrop"></div>
+    <section class="task-tool-sheet" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
+      <div class="task-tool-sheet-header">
+        <div class="task-tool-sheet-heading">
+          <div class="task-tool-sheet-title" id="project-dialog-title">Open / Clone Project</div>
+          <div class="task-tool-sheet-description">Any folder or Git repository works. It needs no Pinokio files.</div>
+        </div>
+        <button type="button" class="task-tool-sheet-close" aria-label="Close" data-project-close>
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="task-tool-sheet-body">
+        <div class="task-filter-row" role="group" aria-label="How to add a project">
+          <button type="button" class="task-filter-chip active" aria-pressed="true" data-project-mode="open">Open local folder</button>
+          <button type="button" class="task-filter-chip" aria-pressed="false" data-project-mode="clone">Clone Git repository</button>
+        </div>
+
+        <form class="task-grid" data-project-form="open">
+          <label class="task-field">
+            <span class="task-label">Folder</span>
+            <input class="task-input" name="path" placeholder="Full path of the folder" autocomplete="off" spellcheck="false" required>
+          </label>
+          <div class="task-actions task-library-download-actions">
+            <button class="task-button task-hidden" type="button" data-project-browse="path">Choose folder…</button>
+            <button class="task-button primary" type="submit">Open</button>
+          </div>
+        </form>
+
+        <form class="task-grid task-hidden" data-project-form="clone">
+          <label class="task-field">
+            <span class="task-label">Git URL</span>
+            <input class="task-input" name="url" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" required>
+          </label>
+          <label class="task-field">
+            <span class="task-label">Save in</span>
+            <input class="task-input" name="parent" value="<%= defaultParent %>" autocomplete="off" spellcheck="false" required>
+          </label>
+          <label class="task-field">
+            <span class="task-label">Project name</span>
+            <input class="task-input" name="name" placeholder="repo" autocomplete="off" spellcheck="false" required>
+          </label>
+          <div class="task-actions task-library-download-actions">
+            <button class="task-button task-hidden" type="button" data-project-browse="parent">Choose folder…</button>
+            <button class="task-button task-hidden" type="button" data-project-cancel>Cancel clone</button>
+            <button class="task-button primary" type="submit">Clone</button>
+          </div>
+        </form>
+
+        <div class="task-inline-help" role="status" data-project-progress></div>
+        <div class="task-status error" role="alert" style="white-space: pre-line; overflow-wrap: anywhere" data-project-error hidden></div>
+      </div>
+    </section>
+  </div>
+  <%- include('partials/main_sidebar', { selected: 'projects' }) %>
+  </main>
+  <%- include('partials/app_common_scripts') %>
+  <script src="/projects.js"></script>
+</body>
+</html>

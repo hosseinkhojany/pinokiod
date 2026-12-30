@@ -209,6 +209,10 @@ const filepicker = async(req, ondata, kernel) => {
       env: managedPythonEnv(),
     })
 
+    // without these, a Python that is not installed ends Pinokio
+    proc.on("error", reject);
+    proc.stdin.on("error", reject);
+
     let output = "";
     proc.stdout.on("data", (chunk) => output += chunk);
     proc.stderr.on("data", (err) => console.error("Python error:", err.toString()));
