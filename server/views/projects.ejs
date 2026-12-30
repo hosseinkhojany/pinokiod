@@ -13,6 +13,21 @@
   <% if (agent === "electron") { %>
     <link href="/electron.css" rel="stylesheet"/>
   <% } %>
+  <style>
+    .project-folders { border: 1px solid var(--task-border-strong); border-radius: 10px; overflow: hidden }
+    .project-folders-path { padding: 8px 10px; border-bottom: 1px solid var(--task-border); color: var(--task-muted); font-size: 12px; overflow-wrap: anywhere }
+    .project-folders-items { height: min(280px, 38vh); overflow: auto; overscroll-behavior: contain; padding: 4px }
+    .project-folders-item { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--task-text); font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere }
+    button.project-folders-item { cursor: pointer }
+    button.project-folders-item:hover, button.project-folders-item:focus-visible { background: var(--task-soft) }
+    div.project-folders-item { color: var(--task-muted) }
+    .project-folders-item i { width: 16px; flex: none; text-align: center }
+    /* the bar at the top would cover the Close button of the dialog */
+    @media (max-width: 720px) {
+      .task-tool-sheet-layer { padding-top: 58px }
+      .task-tool-sheet { max-height: calc(100vh - 70px) }
+    }
+  </style>
 </head>
 <body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
   <%- include('partials/app_navheader', { agent }) %>
@@ -80,11 +95,11 @@
         <form class="task-grid" data-project-form="open">
           <label class="task-field">
             <span class="task-label">Folder</span>
-            <input class="task-input" name="path" placeholder="Full path of the folder" autocomplete="off" spellcheck="false" required>
+            <input class="task-input" name="path" placeholder="Pick a folder below, or type its full path" autocomplete="off" spellcheck="false" required>
           </label>
+          <div class="project-folders" role="group" aria-label="Folders and files" data-project-folders="path"></div>
           <div class="task-actions task-library-download-actions">
-            <button class="task-button task-hidden" type="button" data-project-browse="path">Choose folder…</button>
-            <button class="task-button primary" type="submit">Open</button>
+            <button class="task-button primary" type="submit">Open this folder</button>
           </div>
         </form>
 
@@ -97,12 +112,13 @@
             <span class="task-label">Save in</span>
             <input class="task-input" name="parent" value="<%= defaultParent %>" autocomplete="off" spellcheck="false" required>
           </label>
+          <div class="project-folders" role="group" aria-label="Folders and files" data-project-folders="parent" hidden></div>
           <label class="task-field">
             <span class="task-label">Project name</span>
             <input class="task-input" name="name" placeholder="repo" autocomplete="off" spellcheck="false" required>
           </label>
           <div class="task-actions task-library-download-actions">
-            <button class="task-button task-hidden" type="button" data-project-browse="parent">Choose folder…</button>
+            <button class="task-button" type="button" aria-expanded="false" data-project-browse>Choose folder…</button>
             <button class="task-button task-hidden" type="button" data-project-cancel>Cancel clone</button>
             <button class="task-button primary" type="submit">Clone</button>
           </div>

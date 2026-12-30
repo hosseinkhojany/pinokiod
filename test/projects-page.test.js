@@ -80,8 +80,9 @@ test('a missing folder offers only Remove', async (t) => {
 test('Open sends the path and goes to the project, or says what is wrong', async (t) => {
   let ok = false
   const page = await run(t, await list({ add: true }), {
-    answer: () => (ok ? { ok, project: { id: 'p1' } } : { ok, error: 'Folder not found: /me/demo' }),
+    answer: (to) => (to.startsWith('/projects/folders') ? folders(to) : ok ? { ok, project: { id: 'p1' } } : { ok, error: 'Folder not found: /me/demo' }),
   })
+  await page.until(() => shown(page, 'path').length)
   assert.equal(page.$('[data-project-dialog]').hidden, false)
   page.type('path', '/me/demo')
   page.submit('open')
@@ -91,7 +92,7 @@ test('Open sends the path and goes to the project, or says what is wrong', async
   ok = true
   page.submit('open')
   await page.until(() => page.went.length)
-  assert.deepEqual(page.calls[1], ['/projects/open', { path: '/me/demo' }])
+  assert.deepEqual(page.calls.at(-1), ['/projects/open', { path: '/me/demo' }])
   assert.deepEqual(page.went, ['/projects/p1'])
 })
 
@@ -112,6 +113,7 @@ test('Clone shows progress, can be cancelled, and stays open until it ends', asy
   let status = 'running'
   const page = await run(t, await list({ add: true }), {
     answer: (to) => {
+      if (to.startsWith('/projects/folders')) return folders(to)
       if (to === '/projects/clone') return { ok: true, job: 'j1' }
       if (to.endsWith('/cancel')) { status = 'cancelled'; return { ok: true } }
       return { ok: true, status, progress: 'Receiving objects: 40%', error: status === 'cancelled' ? 'Clone cancelled.' : '' }
@@ -124,7 +126,7 @@ test('Clone shows progress, can be cancelled, and stays open until it ends', asy
   page.type('url', 'https://github.com/owner/repo')
   page.submit('clone')
   await page.until(() => /40%/.test(page.$('[data-project-progress]').textContent))
-  assert.deepEqual(page.calls[0], ['/projects/clone', { url: 'https://github.com/owner/repo', parent: '/me/pinokio-projects', name: 'repo' }])
+  assert.deepEqual(page.calls.find(([to]) => to === '/projects/clone'), ['/projects/clone', { url: 'https://github.com/owner/repo', parent: '/me/pinokio-projects', name: 'repo' }])
   page.$('.task-tool-sheet-backdrop').click()
   assert.equal(page.$('[data-project-dialog]').hidden, false)
   assert.equal(cancel.classList.contains('task-hidden'), false)
@@ -137,32 +139,67 @@ test('Clone shows progress, can be cancelled, and stays open until it ends', asy
   assert.equal(page.$('[data-project-dialog]').hidden, true)
 })
 
-test('Browse is offered only on the computer Pinokio runs on', async (t) => {
-  const html = await list()
-  for (const [url, offered] of [
-    ['http://localhost:42000/projects', true], ['http://127.0.0.1:42000/projects', true], ['https://pinokio.localhost/projects', true],
-    ['http://192.168.1.5:42000/projects', false], ['https://box.tail1.ts.net/projects', false], ['https://localhost.example.com/projects', false],
-  ]) {
-    const page = await run(t, html, { url })
-    assert.equal(page.$('[data-project-browse=path]').classList.contains('task-hidden'), !offered, url)
-  }
+// the folders of a computer, as /projects/folders tells them
+const disk = {
+  '': { path: '/me', parent: '/', items: [['code', true], ['notes.txt', false]], more: 0 },
+  '/me': { path: '/me', parent: '/', items: [['code', true], ['notes.txt', false]], more: 0 },
+  '/me/code': { path: '/me/code', parent: '/me', items: [], more: 0 },
+  '/': { path: '/', parent: '', items: [['me', true]], more: 7 },
+}
+const folders = (to) => {
+  const listed = disk[new URL(to, 'http://x').searchParams.get('path')]
+  return listed ? { ok: true, ...listed, items: listed.items.map(([name, folder]) => ({ name, folder, path: `${listed.path}/${name}`.replace('//', '/') })) } : { ok: false, error: 'Folder not found' }
+}
+const shown = (page, name) => [...page.$(`[data-project-folders=${name}]`).querySelectorAll('.project-folders-item')].map((node) => [node.tagName, node.textContent])
+
+test('Open local folder shows folders and files, and a click goes into a folder and picks it', async (t) => {
+  const page = await run(t, await list({ add: true }), { answer: folders })
+  const click = (text) => [...page.$('[data-project-folders=path]').querySelectorAll('button')].find((node) => node.textContent === text).click()
+  await page.until(() => shown(page, 'path').length)
+  assert.deepEqual(shown(page, 'path'), [['BUTTON', 'Up one folder'], ['BUTTON', 'code'], ['DIV', 'notes.txt']])
+  assert.equal(page.$('.project-folders-path').textContent, '/me')
+  // nothing is picked yet, so Open can not add the whole user folder by accident
+  assert.equal(page.$('[name=path]').value, '')
+  click('code')
+  await page.until(() => page.$('[name=path]').value === '/me/code')
+  assert.deepEqual(shown(page, 'path'), [['BUTTON', 'Up one folder'], ['DIV', 'This folder is empty.']])
+  click('Up one folder')
+  await page.until(() => page.$('[name=path]').value === '/me')
+  click('Up one folder')
+  await page.until(() => page.$('[name=path]').value === '/')
+  assert.deepEqual(shown(page, 'path'), [['BUTTON', 'me'], ['DIV', '7 more are not shown. Type the path to get to them.']])
+  // a typed path shows that folder; a wrong one says so and keeps the list
+  const typed = (value) => { page.type('path', value); page.$('[name=path]').dispatchEvent(new page.window.Event('change')) }
+  typed('/me/code')
+  await page.until(() => page.$('.project-folders-path').textContent === '/me/code')
+  typed('/nope')
+  await page.until(() => !page.$('[data-project-error]').hidden)
+  assert.equal(page.$('[data-project-error]').textContent, 'Folder not found')
+  assert.equal(page.$('.project-folders-path').textContent, '/me/code')
 })
 
-test('the folder picker fills in the path, and leaves the dialog usable while it is open or when it fails', async (t) => {
-  const page = await run(t, await list({ add: true }))
-  let answer
-  page.window.Socket = class { run(rpc, ondata) { assert.equal(rpc.method, 'kernel.bin.filepicker'); answer = ondata; return new Promise(() => {}) } close() {} }
-  const browse = page.$('[data-project-browse=path]')
+test('the clone form shows the folders on request, and keeps the suggested one until another is picked', async (t) => {
+  const page = await run(t, await list({ add: true }), { answer: folders })
+  const browse = page.$('[data-project-browse]')
+  const box = page.$('[data-project-folders=parent]')
+  page.$('[data-project-mode=clone]').click()
+  assert.deepEqual([box.hidden, browse.getAttribute('aria-expanded')], [true, 'false'])
   browse.click()
-  assert.deepEqual([browse.disabled, page.$('[name=path]').disabled, page.$('[data-project-close]').disabled], [true, false, false])
-  answer({ type: 'result', data: { paths: ['/me/picked'] } })
-  await page.until(() => !browse.disabled)
-  assert.equal(page.$('[name=path]').value, '/me/picked')
+  await page.until(() => shown(page, 'parent').length)
+  assert.deepEqual([box.hidden, browse.getAttribute('aria-expanded')], [false, 'true'])
+  assert.equal(page.$('[name=parent]').value, '/me/pinokio-projects')
+  box.querySelectorAll('button')[1].click()
+  await page.until(() => page.$('[name=parent]').value === '/me/code')
   browse.click()
-  answer({ type: 'error', data: {} })
-  await page.until(() => !browse.disabled)
-  assert.match(page.$('[data-project-error]').textContent, /Type the path instead/)
-  assert.equal(page.$('[name=path]').value, '/me/picked')
+  assert.equal(box.hidden, true)
+})
+
+test('names of folders and files are text, never markup', async (t) => {
+  const name = '<img src=x onerror=alert(1)>'
+  const page = await run(t, await list({ add: true }), { answer: () => ({ ok: true, path: name, parent: '', items: [{ name, path: name, folder: true }, { name, path: name, folder: false }], more: 0 }) })
+  await page.until(() => shown(page, 'path').length)
+  assert.deepEqual(shown(page, 'path'), [['BUTTON', name], ['DIV', name]])
+  assert.equal(page.$('[data-project-folders=path] img'), null)
 })
 
 test('a project opens in the desktop editors, with its folder', async (t) => {

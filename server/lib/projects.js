@@ -17,6 +17,8 @@ const kill = require("kill-sync")
 
 const STORE_KEY = "projects"
 const LOG_LIMIT = 4000
+const ENTRY_LIMIT = 1000
+const byName = new Intl.Collator(undefined, { numeric: true }).compare
 const MANIFESTS = [
   ["package.json", "Node.js"],
   ["pyproject.toml", "Python"],
@@ -59,6 +61,16 @@ function parseCloneUrl(input) {
   return url
 }
 
+// The other disks of a Windows computer. A network drive that is away can take long to say so.
+async function drives() {
+  const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((letter) => `${letter}:\\`)
+  const found = await Promise.all(letters.map((drive) => Promise.race([
+    fs.promises.access(drive).then(() => true, () => false),
+    new Promise((resolve) => setTimeout(resolve, 1000, false)),
+  ])))
+  return letters.filter((_, index) => found[index])
+}
+
 async function resolveFolder(input) {
   const folder = text(input)
   if (!folder || folder.includes("\0") || !path.isAbsolute(folder)) throw fail(400, "Enter the full path of a folder.")
@@ -82,6 +94,7 @@ class Projects {
   constructor({ kernel, home = os.homedir() }) {
     this.kernel = kernel
     // Outside the Pinokio home, whose files the server hands out (/files, /asset)
+    this.home = home
     this.defaultParent = path.join(home, "pinokio-projects")
     // Clones since Pinokio started: id -> { status, log, error, project, cancelled, pid }
     this.jobs = new Map()
@@ -116,6 +129,29 @@ class Projects {
   remove(id) {
     this.get(id)
     this.kernel.store.set(STORE_KEY, this.list().filter((item) => item.id !== id))
+  }
+
+  // What is in a folder, for the dialog in which the user picks one; the user's own folder at first.
+  // Only names are read. Hidden ones (.git, $Recycle.Bin) are left out.
+  async browse(input) {
+    const folder = await resolveFolder(text(input) || this.home)
+    const { root } = path.parse(folder)
+    const entries = await fs.promises.readdir(folder, { withFileTypes: true })
+    const items = await Promise.all(entries.filter((entry) => !/^[.$]/.test(entry.name)).map(async (entry) => {
+      const target = path.join(folder, entry.name)
+      // Windows: a link is not followed, it can lead to another computer; nearly all of them are folders
+      const isFolder = entry.isDirectory() || (entry.isSymbolicLink()
+        && (process.platform === "win32" || await fs.promises.stat(target).then((stat) => stat.isDirectory(), () => false)))
+      return { name: entry.name, path: target, folder: isFolder }
+    }))
+    items.sort((a, b) => b.folder - a.folder || byName(a.name, b.name))
+    const disks = folder === root && process.platform === "win32" ? (await drives()).filter((drive) => drive !== root) : []
+    return {
+      path: folder,
+      parent: folder === root ? "" : path.dirname(folder),
+      items: [...disks.map((drive) => ({ name: drive, path: drive, folder: true })), ...items.slice(0, ENTRY_LIMIT)],
+      more: Math.max(0, items.length - ENTRY_LIMIT),
+    }
   }
 
   async open(input) {

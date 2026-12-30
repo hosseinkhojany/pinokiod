@@ -104,6 +104,40 @@ test('what is not a usable folder is refused', async (t) => {
   assert.deepEqual(projects.list(), [])
 })
 
+test('a folder is listed for picking: folders first, then files, without hidden ones', async (t) => {
+  const { root, projects } = setup(t)
+  const folder = make(path.join(root, 'work'), { 'b.txt': '', 'app10/x': '', 'app2/x': '', '.git/config': '', '$Recycle.Bin/x': '', 'A.md': '' })
+  fs.symlinkSync(path.join(folder, 'app2'), path.join(folder, 'link'), 'junction')
+  const before = snapshot(folder)
+  const listed = await projects.browse(folder)
+  assert.deepEqual([listed.path, listed.parent, listed.more], [folder, root, 0])
+  assert.deepEqual(listed.items.map((item) => [item.name, item.folder]), [['app2', true], ['app10', true], ['link', true], ['A.md', false], ['b.txt', false]])
+  assert.equal(listed.items[0].path, path.join(folder, 'app2'))
+  assert.deepEqual(snapshot(folder), before)
+  // the user's own folder at first
+  for (const nothing of [undefined, '', ['x', 'y']]) assert.equal((await projects.browse(nothing)).path, root)
+  await assert.rejects(projects.browse(path.join(root, 'nope')), status(404))
+  await assert.rejects(projects.browse(path.join(folder, 'b.txt')), status(400))
+  await assert.rejects(projects.browse('work'), status(400))
+  if (windows) await assert.rejects(projects.browse('\\\\server\\share'), status(400, /Network/))
+})
+
+test('the top of a disk has no folder above it, and shows the other disks', async (t) => {
+  const { projects } = setup(t)
+  const { root } = path.parse(os.tmpdir())
+  const { path: listed, parent, items } = await projects.browse(root)
+  assert.deepEqual([listed, parent], [root, ''])
+  assert.equal(items.some((item) => item.path === root), false)
+  assert.ok(items.some((item) => item.folder))
+})
+
+test('a very full folder is cut off, and says so', async (t) => {
+  const { root, projects } = setup(t)
+  const folder = make(path.join(root, 'full'), Object.fromEntries(Array.from({ length: 1003 }, (_, i) => [`f${i}`, ''])))
+  const { items, more } = await projects.browse(folder)
+  assert.deepEqual([items.length, items.at(-1).name, more], [1000, 'f999', 3])
+})
+
 test('projects are there after a restart, and removing one leaves its folder', async (t) => {
   const { root, kernel, projects } = setup(t)
   const one = await projects.open(make(path.join(root, 'one'), { 'a.txt': 'a' }))
@@ -304,6 +338,9 @@ test('the routes open, clone, follow, cancel and remove', async (t) => {
   const folder = make(path.join(root, '<b>&'.replace(/[<>]/g, windows ? '_' : '$&')), { 'a.txt': '' })
   const { project } = await post('/projects/open', { path: folder })
   assert.equal(project.path, folder)
+  const listed = await (await fetch(`${url}/projects/folders?path=${encodeURIComponent(folder)}`)).json()
+  assert.deepEqual([listed.ok, listed.path, listed.items], [true, folder, [{ name: 'a.txt', path: path.join(folder, 'a.txt'), folder: false }]])
+  assert.equal((await fetch(`${url}/projects/folders?path=nope`)).status, 400)
   assert.equal((await post('/projects/open', { path: 'nope' })).status, 400)
   assert.equal((await post('/projects/open', [])).status, 400)
 
@@ -328,6 +365,7 @@ test('other websites can neither read nor change projects', async (t) => {
   for (const headers of [{ Origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
     assert.equal((await fetch(`${url}/projects`, { headers })).status, 403)
     assert.equal((await fetch(`${url}/projects/${project.id}`, { headers })).status, 403)
+    assert.equal((await fetch(`${url}/projects/folders`, { headers })).status, 403)
     for (const to of ['open', 'clone', `${project.id}/remove`, `${project.id}/reveal`]) {
       assert.equal((await fetch(`${url}/projects/${to}`, { method: 'POST', headers: { ...json, ...headers }, body: '{}' })).status, 403)
     }

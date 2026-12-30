@@ -2,6 +2,7 @@
 //
 //   GET  /projects                    the list; ?add=1 opens the Open / Clone dialog
 //   GET  /projects/:id                one project
+//   GET  /projects/folders?path=      { path, parent, items: [{ name, path, folder }], more }, to pick a folder
 //   POST /projects/open               { path }               -> { ok, project }
 //   POST /projects/clone              { url, parent, name }  -> { ok, job }
 //   GET  /projects/clone/:job         { ok, status, progress, error, project }
@@ -42,6 +43,7 @@ module.exports = function registerProjectRoutes(app, { kernel, getPageContext = 
       next(error)
     }
   })
+  router.get("/folders", json((req) => projects.browse(req.query.path)))
   router.get("/:id", async (req, res, next) => {
     const project = projects.list().find((item) => item.id === req.params.id)
     if (!project) return res.status(404).send("Project not found")

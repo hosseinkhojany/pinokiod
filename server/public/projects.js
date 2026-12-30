@@ -24,7 +24,6 @@
   if (dialog) {
     const forms = { open: $("[data-project-form=open]"), clone: $("[data-project-form=clone]") }
     const modes = [...dialog.querySelectorAll("[data-project-mode]")]
-    const browsers = [...dialog.querySelectorAll("[data-project-browse]")]
     const cancel = $("[data-project-cancel]")
     const progress = $("[data-project-progress]")
     const field = (name) => dialog.querySelector(`[name=${name}]`)
@@ -45,6 +44,7 @@
       opener = document.activeElement
       dialog.hidden = false
       setMode("open")
+      folders.show(field("path").value)
     }
     // stays open while a clone runs, so its progress and Cancel are never out of reach
     const closeDialog = () => {
@@ -117,30 +117,65 @@
       })
     })
 
-    // The system's folder picker opens on the computer Pinokio runs on, so it is offered only there
-    if (/^(localhost|127\.0\.0\.1|\[::1\])$|\.localhost$/.test(location.hostname)) {
-      browsers.forEach((button) => {
-        button.classList.remove("task-hidden")
-        button.addEventListener("click", async () => {
-          showError("")
-          button.disabled = true
-          const picker = new Socket()
-          try {
-            const folder = await new Promise((resolve, reject) => {
-              picker.run({ method: "kernel.bin.filepicker", params: { title: "Choose a folder", type: "folder" } }, (packet) => {
-                if (packet.type === "result") resolve(packet.data && packet.data.paths && packet.data.paths[0])
-                else if (packet.type === "error") reject(new Error())
-              }).then(() => resolve(null), reject)
-            })
-            if (folder) field(button.dataset.projectBrowse).value = folder
-          } catch (_) {
-            showError("The folder picker could not be opened. Type the path instead.")
-          }
-          picker.close()
-          button.disabled = false
-        })
-      })
+    // The folders and files of the computer Pinokio runs on. A click on a folder goes into it and
+    // makes it the one in the field; files are there to recognize the folder by.
+    const folderList = (name) => {
+      const box = $(`[data-project-folders=${name}]`)
+      let latest = 0
+      const row = (item, icon) => {
+        const node = document.createElement(item.folder ? "button" : "div")
+        node.className = "project-folders-item"
+        const image = document.createElement("i")
+        image.className = `fa-solid ${icon || (item.folder ? "fa-folder" : "fa-file")}`
+        image.setAttribute("aria-hidden", "true")
+        node.append(image, item.name)
+        if (item.folder) {
+          node.type = "button"
+          node.addEventListener("click", () => show(item.path, true))
+        }
+        return node
+      }
+      const note = (text) => {
+        const node = document.createElement("div")
+        node.className = "project-folders-item"
+        node.textContent = text
+        return node
+      }
+      const show = async (folder, picked) => {
+        const turn = latest += 1
+        showError("")
+        try {
+          const { path, parent, items, more } = await call(`/projects/folders?path=${encodeURIComponent(folder)}`)
+          if (turn !== latest) return
+          if (picked) field(name).value = path
+          const hadFocus = box.contains(document.activeElement)
+          const here = document.createElement("div")
+          here.className = "project-folders-path"
+          here.textContent = path
+          const list = document.createElement("div")
+          list.className = "project-folders-items"
+          if (parent) list.append(row({ name: "Up one folder", path: parent, folder: true }, "fa-arrow-up"))
+          list.append(...items.map((item) => row(item)))
+          if (more) list.append(note(`${more} more are not shown. Type the path to get to them.`))
+          if (!items.length) list.append(note("This folder is empty."))
+          box.replaceChildren(here, list)
+          if (hadFocus) (list.querySelector("button") || field(name)).focus()
+        } catch (error) {
+          if (turn === latest) showError(error.message)
+        }
+      }
+      field(name).addEventListener("change", () => { if (!box.hidden && field(name).value.trim()) show(field(name).value) })
+      return { box, show }
     }
+    const folders = folderList("path")
+    const parents = folderList("parent")
+    const browse = $("[data-project-browse]")
+    browse.addEventListener("click", () => {
+      parents.box.hidden = !parents.box.hidden
+      browse.setAttribute("aria-expanded", String(!parents.box.hidden))
+      // the suggested folder is only made by the first clone
+      if (!parents.box.hidden) parents.show(field("parent").value === field("parent").defaultValue ? "" : field("parent").value)
+    })
 
     if (dialog.dataset.open) openDialog()
     return
