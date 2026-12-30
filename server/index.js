@@ -30,6 +30,7 @@ const registerAppRoutes = require('./routes/apps')
 const registerConnectRoutes = require('./routes/connect')
 const registerGithubAuthRoutes = require('./routes/github_auth')
 const registerGitPageRoutes = require('./routes/git_page')
+const registerPeopleRoutes = require('./routes/people')
 const registerProjectRoutes = require('./routes/projects')
 const AppRunTabs = require('./lib/app_run_tabs')
 const Access = require('./lib/access')
@@ -180,6 +181,7 @@ class Server {
 //    this.port = config.port
     this.kernel = new Kernel(config.store)
     this.access = new Access({ kernel: this.kernel })
+    this.access.people.changed = (id) => { if (this.socket) this.socket.closePerson(id) }
 //    this.tunnels = {}
     this.version = {
       pinokiod: packagejson.version,
@@ -12657,6 +12659,12 @@ class Server {
     })
     registerProjectRoutes(this.app, {
       kernel: this.kernel,
+      audit: (req, what) => this.access.audit(req, what),
+      getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
+    })
+    registerPeopleRoutes(this.app, {
+      kernel: this.kernel,
+      access: this.access,
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
     })
     /*
@@ -16341,6 +16349,7 @@ class Server {
     }))
     this.app.post("/access/new-code", ex(async (req, res) => {
       this.access.renew()
+      this.access.audit(req, "made a new access code")
       this.socket.closeSignedIn()
       res.json({ code: this.access.code() })
     }))

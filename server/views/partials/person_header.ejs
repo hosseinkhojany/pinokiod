@@ -1,0 +1,6 @@
+<%# The top of a page for a developer or viewer, who can not use the menus and the bar of Pinokio %>
+<header style="display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--task-border)">
+  <a class="task-link-button" href="/projects">Projects</a>
+  <span style="margin-left: auto"><%= person.name %> <span class="task-badge task-badge-neutral"><%= person.role %></span></span>
+  <form method="post" action="/access/sign-out"><button class="task-button" type="submit">Sign out</button></form>
+</header>

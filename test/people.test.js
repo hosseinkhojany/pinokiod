@@ -1,0 +1,291 @@
+// People, their roles and what they reach (server/lib/people.js, server/lib/access.js,
+// server/routes/people.js), through a real server on this computer.
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+const express = require('express')
+const { JSDOM } = require('jsdom')
+
+void Headers // loads fetch now: go-get-folder-size (kernel/util) replaces the global clock fetch takes when it loads
+const Shells = require('../kernel/shells')
+const Store = require('../kernel/store')
+const Access = require('../server/lib/access')
+const Projects = require('../server/lib/projects')
+const Workspaces = require('../server/lib/workspaces')
+const registerPeopleRoutes = require('../server/routes/people')
+const registerProjectRoutes = require('../server/routes/projects')
+
+const serverRoot = path.join(__dirname, '../server')
+const read = (name) => fs.readFileSync(path.join(serverRoot, name), 'utf8')
+const status = (code, message) => (error) => error.status === code && (!message || message.test(error.message))
+
+async function setup(t) {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'people-')))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+  const store = Object.assign(Object.create(Store.prototype), { root })
+  fs.writeFileSync(path.join(root, 'config.json'), '{}')
+  const kernel = { homedir: root, store, peer: { peer_active: true }, shell: { shells: [], isPathWithin: Shells.prototype.isPathWithin } }
+  const access = new Access({ kernel })
+  const closed = []
+  access.people.changed = (id) => closed.push(id)
+  const projects = new Projects({ kernel, home: root })
+  const workspaces = new Workspaces({ kernel, projects, home: root })
+  const project = (name) => { fs.mkdirSync(path.join(root, name)); return projects.add(path.join(root, name)) }
+  const [shop, secret] = [project('shop'), project('secret')]
+  const workspace = (of, command = 'npm run dev') => {
+    const item = { id: crypto.randomUUID(), project_id: of.id, path: path.join(root, 'pinokio-workspaces', of.name, 'x'), branch: 'x', command }
+    fs.mkdirSync(item.path, { recursive: true })
+    workspaces.save(item)
+    return item
+  }
+  const all = { root, kernel, access, people: access.people, closed, projects, workspaces, shop, secret, open: workspace(shop), hidden: workspace(secret) }
+
+  const app = express()
+  app.set('views', path.join(serverRoot, 'views'))
+  app.set('view engine', 'ejs')
+  app.use(access.routes())
+  app.use(express.json())
+  const getPageContext = () => ({ theme: 'light', agent: 'web' })
+  registerProjectRoutes(app, { kernel, projects, workspaces, getPageContext, audit: (req, what) => access.audit(req, what) })
+  registerPeopleRoutes(app, { kernel, access, getPageContext })
+  app.get('/shell/:id', (req, res) => res.json({ id: req.params.id, query: req.query }))
+  app.all('*', (req, res) => res.send('PINOKIO'))
+  const server = http.createServer(app)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const { port } = server.address()
+  // from this computer, or from another device with the cookie of a person
+  const ask = (url, { as, method = 'GET', body, headers = {} } = {}) => new Promise((resolve, reject) => {
+    const device = as === undefined ? {} : { host: '192.168.1.48:42010', 'x-forwarded-for': '192.168.1.9', cookie: as ? `pinokio_access=${as.token}` : '' }
+    const text = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
+    const type = typeof body === 'string' ? 'application/x-www-form-urlencoded' : 'application/json'
+    const req = http.request({ host: '127.0.0.1', port, path: url, method, headers: { host: `localhost:${port}`, ...device, ...(text === undefined ? {} : { 'content-type': type }), ...headers } }, (res) => {
+      let data = ''
+      res.on('data', (chunk) => { data += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: data, json: () => JSON.parse(data), page: () => new JSDOM(data).window.document }))
+    })
+    req.on('error', reject)
+    req.end(text)
+  })
+  return { ...all, ask }
+}
+const add = (all, role, name = role, projects = [all.shop.id]) => all.people.add({ name, role, projects })
+
+// ---- the list ----------------------------------------------------------------
+test('people are added, changed and removed, with a code of their own', async (t) => {
+  const all = await setup(t)
+  const { people, closed, shop, secret, kernel } = all
+  const ann = people.add({ name: '  Ann   Lee ', role: 'developer', projects: [shop.id, 'unknown', shop.id] })
+  assert.deepEqual([ann.name, ann.projects], ['Ann Lee', [shop.id]])
+  assert.match(ann.code, /^[A-Z2-9]{8}$/)
+  assert.match(ann.token, /^[0-9a-f]{64}$/)
+  assert.notEqual(ann.code, all.access.login().code)
+  for (const [input, code] of [[{ name: '', role: 'viewer' }, 400], [{ name: 'x'.repeat(61), role: 'viewer' }, 400], [{ name: 'B', role: 'owner' }, 400], [{ name: 'B', role: '__proto__' }, 400], [{ name: 'ann lee', role: 'viewer' }, 409], [undefined, 400]]) {
+    assert.throws(() => people.add(input), status(code))
+  }
+  const changed = people.update(ann.id, { name: 'Ann Lee', role: 'viewer', projects: [secret.id] })
+  assert.deepEqual([changed.role, changed.projects, changed.code], ['viewer', [secret.id], ann.code])
+  assert.notEqual(people.renew(ann.id).token, ann.token)
+  // kept over a restart
+  assert.equal(new Access({ kernel }).people.get(ann.id).name, 'Ann Lee')
+  people.remove(ann.id)
+  assert.deepEqual([people.list(), closed], [[], [ann.id, ann.id, ann.id, ann.id]])
+  for (const call of [() => people.update(ann.id, {}), () => people.renew(ann.id), () => people.remove(ann.id)]) assert.throws(call, status(404))
+})
+
+// ---- signing in ----------------------------------------------------------------
+test('each code signs in as its own person, and a changed code signs out', async (t) => {
+  const all = await setup(t)
+  const { access, people, ask } = all
+  const [admin, dev] = [add(all, 'admin'), add(all, 'developer')]
+  const enter = async (code) => {
+    const answer = await ask('/access', { as: null, method: 'POST', body: new URLSearchParams({ code, next: '/' }).toString() })
+    return [answer.status, /pinokio_access=([0-9a-f]*)/.exec(String(answer.headers['set-cookie']))?.[1]]
+  }
+  assert.deepEqual(await enter(access.code()), [303, access.login().token])
+  assert.deepEqual(await enter(Access.readable(admin.code).toLowerCase()), [303, admin.token])
+  assert.deepEqual(await enter(dev.code), [303, dev.token])
+  assert.deepEqual(await enter('AAAAAAAA'), [401, undefined])
+  const who = (person) => access.who({ headers: { host: 'x', 'x-forwarded-for': '192.168.1.9', cookie: `pinokio_access=${person.token}` }, socket: { remoteAddress: '127.0.0.1' } })
+  assert.deepEqual([access.login(), admin, dev, { token: '0'.repeat(64) }].map(who), ['signed in', 'signed in', 'person', ''])
+  // an admin reaches all of Pinokio, a developer is sent to the projects
+  assert.equal((await ask('/terminals/x', { as: admin })).text, 'PINOKIO')
+  assert.deepEqual([(await ask('/', { as: dev })).headers.location, (await ask('/terminals/x', { as: dev })).status], ['/projects', 403])
+  // rights are read live
+  people.update(admin.id, { name: 'admin', role: 'viewer', projects: [] })
+  assert.equal((await ask('/terminals/x', { as: admin })).status, 403)
+  people.renew(dev.id)
+  assert.equal((await ask('/projects', { as: dev })).status, 401)
+  const fresh = people.get(dev.id)
+  assert.equal((await ask('/projects', { as: fresh })).status, 200)
+  const out = await ask('/access/sign-out', { as: fresh, method: 'POST', body: '' })
+  assert.deepEqual([out.status, out.headers.location, /pinokio_access=;/.test(String(out.headers['set-cookie']))], [303, '/access', true])
+  people.remove(dev.id)
+  assert.equal((await ask('/projects', { as: fresh })).status, 401)
+})
+
+// ---- what is open ----------------------------------------------------------------
+test('nothing of Pinokio is open to a developer or viewer but the named addresses', async (t) => {
+  const all = await setup(t)
+  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer')]
+  // every route of the server, with a real id where one is expected
+  const files = ['index.js', ...fs.readdirSync(path.join(serverRoot, 'routes')).map((name) => `routes/${name}`), 'lib/agent_jobs.js', 'lib/brain.js']
+  const routes = files.flatMap((file) => [...read(file).matchAll(/^(?!\s*\/\/).*?\b(?:app|router)\.(get|post|put|delete|use|all)\(\s*(["'`])(\/[^"'`]*)\2/gm)]
+    .map(([, method, , url]) => [method, `${{ 'routes/projects.js': '/projects', 'routes/people.js': '/people' }[file] || ''}${url}`]))
+  assert.ok(routes.length > 250, `found ${routes.length}`)
+  const open = new Set()
+  for (const [method, url] of routes) {
+    for (const id of [all.shop.id, all.open.id, `workspace-${all.open.id}`, 'x']) {
+      const real = url.replace(':workspace', all.open.id).replace(/:\w+/g, id).replace(/\*/g, 'x')
+      for (const verb of ['use', 'all'].includes(method) ? ['GET', 'POST'] : [method.toUpperCase()]) if (all.people.may(dev, verb, real)) open.add(`${verb} ${url}`)
+    }
+  }
+  const base = '/projects/:id'
+  assert.deepEqual([...open].sort(), [
+    `GET ${base}`, `GET ${base}/workspaces/:workspace`, `GET ${base}/workspaces/:workspace/status`, 'GET /shell/:id', 'GET /xterm_config',
+    `POST ${base}/workspaces`, `POST ${base}/workspaces/:workspace/delete`, `POST ${base}/workspaces/:workspace/start`, `POST ${base}/workspaces/:workspace/stop`,
+  ].sort())
+  for (const [method, url] of [
+    ['GET', '/Projects'], ['GET', '/projects/'], ['GET', '/projects/folders'], ['POST', '/projects/open'], ['POST', '/projects/clone'], ['POST', `/projects/${all.shop.id}/remove`],
+    ['POST', `/projects/${all.shop.id}/reveal`], ['GET', `/projects/${all.shop.id}/../../info/shells`], ['GET', `/projects/${all.shop.id}/`], ['GET', '/shell/x'],
+    ['GET', `/shell/workspace-${all.open.id}-terminal/x`], ['DELETE', `/projects/${all.shop.id}`], ['GET', '/people'], ['POST', '/people'], ['POST', '/access/new-code'], ['GET', '/info/home-server'],
+  ]) {
+    assert.equal(all.people.may(dev, method, url), false, `${method} ${url}`)
+    assert.equal((await all.ask(url, { as: dev, method, body: method === 'POST' ? {} : undefined })).status, 403, `${method} ${url}`)
+  }
+  // the files the pages are made of, and no others
+  assert.equal((await all.ask('/style.css', { as: viewer })).status, 200)
+  assert.equal((await all.ask('/config.json', { as: viewer })).status, 403)
+})
+
+test('people see only the projects they were given, and a viewer changes nothing', async (t) => {
+  const all = await setup(t)
+  const { ask, shop, secret, open, hidden } = all
+  const [dev, viewer, nobody] = [add(all, 'developer'), add(all, 'viewer'), add(all, 'viewer', 'new', [])]
+  const links = async (as) => [...(await ask('/projects', { as })).page().querySelectorAll('.task-list-link')].map((node) => node.getAttribute('href'))
+  assert.deepEqual(await links(undefined), [`/projects/${shop.id}`, `/projects/${secret.id}`])
+  assert.deepEqual([await links(dev), await links(viewer), await links(nobody)], [[`/projects/${shop.id}`], [`/projects/${shop.id}`], []])
+  for (const as of [dev, viewer]) {
+    assert.equal((await ask(`/projects/${shop.id}/workspaces/${open.id}/status`, { as })).json().workspace.id, open.id)
+    for (const url of [`/projects/${secret.id}`, `/projects/${secret.id}/workspaces/${hidden.id}`, `/projects/${secret.id}/workspaces/${hidden.id}/status`, `/shell/workspace-${hidden.id}?session=${hidden.id}`]) {
+      assert.equal((await ask(url, { as })).status, 403, url)
+    }
+    // a workspace of another project, asked for through one's own
+    assert.equal((await ask(`/projects/${shop.id}/workspaces/${hidden.id}/status`, { as })).status, 404)
+    assert.equal((await ask(`/projects/${shop.id}/workspaces/${hidden.id}/delete`, { as, method: 'POST', body: { force: true } })).status, as === dev ? 404 : 403)
+  }
+  assert.ok(fs.existsSync(hidden.path))
+  for (const action of ['start', 'stop', 'delete']) assert.equal((await ask(`/projects/${shop.id}/workspaces/${open.id}/${action}`, { as: viewer, method: 'POST', body: { command: 'x', force: true } })).status, 403)
+  assert.equal((await ask(`/projects/${shop.id}/workspaces/${open.id}/stop`, { as: dev, method: 'POST', body: {} })).json().ok, true)
+  // another website, with the cookie of a developer
+  assert.equal((await ask(`/projects/${shop.id}/workspaces/${open.id}/stop`, { as: dev, method: 'POST', body: {}, headers: { origin: 'https://evil.example' } })).status, 403)
+})
+
+test('the pages offer what the role can use', async (t) => {
+  const all = await setup(t)
+  const { ask, shop, open } = all
+  all.kernel.shell.shells.push({ id: all.workspaces.shellId(open), path: open.path })
+  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer', '<b>Vi</b>')]
+  const at = `/projects/${shop.id}/workspaces/${open.id}`
+  const page = async (as) => (await ask(at, { as })).page()
+  const has = (document, selector) => !!document.querySelector(selector)
+  const seen = (document) => ['[data-workspace-run]', '[data-workspace-delete]', 'a[href*="-terminal?"]', '[data-project-tools]', '.main-sidebar', '[action="/access/sign-out"]'].map((selector) => has(document, selector))
+  assert.deepEqual(seen(await page(undefined)), [true, true, false, true, true, false])
+  assert.deepEqual(seen(await page(dev)), [true, true, true, false, false, true])
+  const own = await page(viewer)
+  assert.deepEqual(seen(own), [false, false, false, false, false, true])
+  assert.equal(own.querySelector('.task-list-link, a[href^="/shell/"]').getAttribute('href').split('?')[0], `/shell/workspace-${open.id}`)
+  assert.match(own.querySelector('header').textContent, /<b>Vi<\/b>/)
+  const project = (await ask(`/projects/${shop.id}`, { as: viewer })).page()
+  assert.deepEqual(['[data-project-remove]', '[data-workspace-new]'].map((selector) => has(project, selector)), [false, false])
+  assert.equal(has((await ask('/projects', { as: dev })).page(), '[data-project-dialog]'), false)
+})
+
+// ---- shells --------------------------------------------------------------------
+test('the address of a shell page can not choose the folder or command', async (t) => {
+  const all = await setup(t)
+  const { ask, open } = all
+  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer')]
+  const session = crypto.randomUUID()
+  const extra = '&path=C%3A%5C&message=calc&env.PATH=x&venv=x&shell=x&input=1&callback=x'
+  const query = async (url, as) => (await ask(url + extra, { as })).json().query
+  assert.deepEqual(await query(`/shell/workspace-${open.id}-terminal?session=${session}`, dev), { session, path: encodeURIComponent(open.path), input: '1' })
+  assert.deepEqual(await query(`/shell/workspace-${open.id}?session=${open.id}`, viewer), { session: open.id, path: encodeURIComponent(open.path), message: 'npm%20run%20dev' })
+  assert.equal((await ask(`/shell/workspace-${open.id}-terminal?session=${session}`, { as: viewer })).status, 403)
+  for (const bad of ['', '?session=', '?session=a%20b%26c', '?session=x&session=y']) assert.equal((await ask(`/shell/workspace-${open.id}-terminal${bad}`, { as: dev })).status, 403, bad)
+})
+
+test('a websocket message is made anew from what is allowed', async (t) => {
+  const all = await setup(t)
+  const { people, open, hidden } = all
+  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer')]
+  const output = `shell/workspace-${open.id}?session=${open.id}`
+  const terminal = `shell/workspace-${open.id}-terminal?session=${crypto.randomUUID()}`
+  const method = 'kernel.bin.exec'
+  const evil = { path: 'C:\\', message: 'calc', env: { A: 1 }, on: [], shell: 'x', uri: '/x', response: {}, params: { id: 'other' } }
+  const listen = { id: output, method, mode: 'listen' }
+  assert.deepEqual(people.socketRequest(viewer, { ...evil, ...listen }), listen)
+  for (const request of [
+    { id: output, method, mode: 'run' }, { id: output, key: '\u0003' }, { id: output, resize: { cols: 1, rows: 1 } }, { method: 'kernel.bin.shell_kill', params: { id: output } }, { id: terminal, method, mode: 'listen' },
+  ]) assert.equal(people.socketRequest(viewer, request), null, JSON.stringify(request))
+
+  const client = { cols: 80, rows: 24 }
+  assert.deepEqual(people.socketRequest(dev, { ...evil, id: output, method, mode: 'run', client }), { id: output, method, mode: 'run', path: open.path, message: 'npm run dev', client })
+  assert.deepEqual(people.socketRequest(dev, { ...evil, id: terminal, method, mode: 'run', client: { cols: 'x', rows: 1e9 } }), { id: terminal, method, mode: 'run', path: open.path, input: true, client: { cols: 1, rows: 1000 } })
+  assert.deepEqual(people.socketRequest(dev, { ...evil, id: terminal, key: 'ls\r' }), { id: terminal, key: 'ls\r', paste: false })
+  assert.deepEqual(people.socketRequest(dev, { method: 'kernel.bin.shell_kill', params: { id: terminal } }), { kill: terminal })
+  assert.deepEqual(people.socketRequest(dev, { id: terminal, resize: client }), { id: terminal, resize: client })
+  for (const request of [
+    null, 1, 'x', [], {}, evil, { uri: '~/api/x/start.js' }, { method: 'shell.run', params: { message: 'calc' } }, { method: 'fs.write', params: { path: 'x', text: 'y' } }, { method: 'kernel.notifications' },
+    { id: terminal, method: 'shell.run', params: { message: 'calc' } }, { id: terminal, emit: 'x' }, { id: 'shell/other', key: 'x' }, { id: output.replace(open.id, hidden.id), key: 'x' },
+    { id: `shell/workspace-${hidden.id}-terminal?session=${crypto.randomUUID()}`, method, mode: 'run' }, { id: `shell/workspace-${open.id}?session=${crypto.randomUUID()}`, method, mode: 'run' },
+    { id: `${terminal}\n`, key: 'x' }, { id: `${terminal}&x=1`, key: 'x' }, { method: 'kernel.bin.shell_kill', params: { id: 'shell/other' } }, { id: { toString: () => terminal }, key: 'x' },
+  ]) assert.equal(people.socketRequest(dev, request), null, JSON.stringify(request))
+  // the socket hands on nothing else
+  assert.match(read('socket.js'), /if \(who === "person"\) \{[\s\S]{0,400}?if \(!req\) return\s*\} else if \(isBinary\)/)
+})
+
+// ---- the page and the log --------------------------------------------------------
+test('only the owner and admins manage people, from the pages of Pinokio', async (t) => {
+  const all = await setup(t)
+  const { ask, people, shop } = all
+  const [admin, dev] = [add(all, 'admin'), add(all, 'developer')]
+  const post = (url, body = {}, more = {}) => ask(`/people${url}`, { method: 'POST', body, ...more })
+  const made = (await post('', { name: 'Bo', role: 'viewer', projects: [shop.id] })).json()
+  assert.deepEqual([made.ok, made.person.projects, made.person.code, made.person.token], [true, [shop.id], undefined, undefined])
+  const { id } = made.person
+  assert.equal((await post(`/${id}`, { name: 'Bo', role: 'developer', projects: [] }, { as: admin })).json().person.role, 'developer')
+  assert.equal((await post('', { name: 'Eve', role: 'admin' }, { as: dev })).status, 403)
+  // a page of another website, and one of an app on this computer
+  for (const origin of ['https://evil.example', 'http://localhost:7860']) assert.equal((await post('', { name: 'Eve', role: 'admin' }, { headers: { origin } })).status, 403)
+  assert.equal((await ask('/people', { method: 'POST', body: 'name=Eve&role=admin' })).status, 400)
+  const page = (await ask('/people')).page()
+  assert.deepEqual([...page.querySelectorAll('[data-person-name]')].map((node) => node.dataset.personName), ['admin', 'developer', 'Bo'])
+  assert.ok(page.body.textContent.includes(Access.readable(people.get(id).code)))
+  assert.equal((await ask('/people')).text.includes(people.get(id).token), false)
+  assert.equal((await post(`/${id}/remove`)).json().ok, true)
+  assert.equal((await post(`/${id}/remove`)).status, 404)
+})
+
+test('the log says who did what', async (t) => {
+  const all = await setup(t)
+  const { ask, people, shop, open } = all
+  const dev = add(all, 'developer', 'Dee')
+  await ask('/access', { as: null, method: 'POST', body: `code=${dev.code}` })
+  await ask('/access', { as: null, method: 'POST', body: 'code=nope' })
+  await ask(`/projects/${shop.id}/workspaces/${open.id}/stop`, { as: dev, method: 'POST', body: {} })
+  await ask(`/shell/workspace-${open.id}-terminal?session=${crypto.randomUUID()}`, { as: dev })
+  await ask('/people', { method: 'POST', body: { name: 'Bo', role: 'viewer', projects: [shop.id] } })
+  await ask('/people', { method: 'POST', body: { name: 'Bo', role: 'viewer' } }) // refused, so not in the log
+  assert.deepEqual(people.recent().map(({ who, what }) => [who, what]), [
+    ['This computer', 'added Bo, viewer of shop'], ['Dee', `opened a terminal in ${open.path}`], ['Dee', 'stopped shop, workspace x'], ['Unknown: 192.168.1.9', 'entered a wrong code'], ['Dee', 'signed in'],
+  ])
+  assert.equal(fs.readFileSync(people.auditFile(), 'utf8').includes(dev.code), false)
+  fs.writeFileSync(people.auditFile(), `${'x'.repeat(1024 * 1024)}\n`)
+  people.audit('a', 'b'.repeat(999))
+  assert.deepEqual(people.recent().map(({ what }) => what.length), [300])
+})

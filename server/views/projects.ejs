@@ -29,28 +29,30 @@
     }
   </style>
 </head>
-<body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
-  <%- include('partials/app_navheader', { agent }) %>
+<body class="<%= theme %> <%= person ? "" : "main-sidebar-page" %> task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
+  <%- person ? include('partials/person_header', { person }) : include('partials/app_navheader', { agent }) %>
   <main>
   <div class="task-container">
   <section class="task-shell">
     <header class="task-shell-header">
       <div class="task-shell-header-main">
         <h1 class="task-title">Projects</h1>
-        <p class="task-description">Source folders on this computer. Adding one never runs or changes anything in it.</p>
+        <p class="task-description"><%= person ? "The projects you were given." : "Source folders on this computer. Adding one never runs or changes anything in it." %></p>
       </div>
+      <% if (!person) { %>
       <div class="task-header-actions">
         <button class="task-link-button primary" type="button" data-project-add>
           <i class="fa-solid fa-folder-open" aria-hidden="true"></i>
           <span>Open / Clone Project</span>
         </button>
       </div>
+      <% } %>
     </header>
     <div class="task-shell-body">
       <section class="task-section">
         <% if (!items.length) { %>
           <div class="task-empty-state">
-            <p class="task-empty-copy">No projects yet. Open a folder or clone a Git repository to start.</p>
+            <p class="task-empty-copy"><%= person ? "No projects yet. Ask the owner of this Pinokio for one." : "No projects yet. Open a folder or clone a Git repository to start." %></p>
           </div>
         <% } else { %>
           <div class="task-list">
@@ -74,6 +76,7 @@
   </section>
   </div>
 
+  <% if (!person) { %>
   <div class="task-tool-sheet-layer" data-project-dialog data-open="<%= add ? '1' : '' %>" hidden>
     <div class="task-tool-sheet-backdrop"></div>
     <section class="task-tool-sheet" role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
@@ -129,9 +132,12 @@
       </div>
     </section>
   </div>
-  <%- include('partials/main_sidebar', { selected: 'projects' }) %>
+  <% } %>
+  <%- person ? "" : include('partials/main_sidebar', { selected: 'projects' }) %>
   </main>
+  <% if (!person) { %>
   <%- include('partials/app_common_scripts') %>
   <script src="/projects.js"></script>
+  <% } %>
 </body>
 </html>

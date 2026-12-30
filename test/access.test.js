@@ -20,7 +20,7 @@ const lanAddress = Object.values(os.networkInterfaces()).flat().find((item) => i
 async function setup(t, { homeServer = true } = {}) {
   const anywhere = new Anywhere({})
   anywhere.config = { enabled: true }
-  anywhere.lastStatus = { Self: { DNSName: `${NODE}.` } }
+  anywhere.lastStatus = { Self: { DNSName: `${NODE}.`, UserID: 7 }, User: { 7: { LoginName: 'Me@example.com' } } }
   const saved = {}
   const store = { get: (key) => saved[key], set: (key, value) => { saved[key] = value } }
   const kernel = { peer: { peer_active: homeServer }, anywhere, store }
@@ -55,7 +55,7 @@ async function setup(t, { homeServer = true } = {}) {
 }
 // a request that another device made through a proxy on this computer
 const device = (more = {}) => ({ host: '192.168.1.48:42010', 'x-forwarded-for': '192.168.1.9', 'user-agent': CHROME, accept: 'text/html', ...more })
-const remote = (more = {}) => ({ host: NODE, 'x-forwarded-for': '100.101.102.103', 'x-forwarded-proto': 'https', 'user-agent': CHROME, ...more })
+const remote = (more = {}) => ({ host: NODE, 'tailscale-user-login': 'me@example.com', 'x-forwarded-for': '100.101.102.103', 'x-forwarded-proto': 'https', 'user-agent': CHROME, ...more })
 const visit = (more = {}) => ({ 'user-agent': CHROME, accept: 'text/html', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'cross-site', ...more })
 
 // ---- what has to keep working -----------------------------------------------
@@ -109,6 +109,9 @@ test('Remote needs no code: Tailscale signed the device in', async (t) => {
   assert.deepEqual([preflight.status, preflight.headers['access-control-allow-headers']], [204, 'content-type'])
   assert.equal((await ask('/', { headers: remote(visit({ referer: 'https://pinokio.co/' })) })).status, 200)
   assert.equal((await ask('/restart', { method: 'POST', headers: portal })).status, 403)
+  // somebody else in the same Tailscale network, or a device without a user
+  assert.equal((await ask('/home', { headers: remote({ 'tailscale-user-login': 'you@example.com' }) })).status, 401)
+  assert.equal((await ask('/home', { headers: { ...remote(), 'tailscale-user-login': '' } })).status, 401)
   kernel.anywhere.config.enabled = false
   assert.equal((await ask('/home', { headers: remote() })).status, 401)
 })

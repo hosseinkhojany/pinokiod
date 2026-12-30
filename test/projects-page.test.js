@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom')
 
 const server = path.resolve(__dirname, '../server')
 const read = (name) => fs.readFileSync(path.join(server, name), 'utf8')
-const view = (name, data) => ejs.renderFile(path.join(server, 'views', name), { theme: 'light', agent: 'web', ...data })
+const view = (name, data) => ejs.renderFile(path.join(server, 'views', name), { theme: 'light', agent: 'web', person: null, ...data })
 const list = (data = {}) => view('projects.ejs', { items: [], add: false, defaultParent: '/me/pinokio-projects', ...data })
 const project = (data = {}) => view('project.ejs', {
   project: { id: 'p1', name: 'demo', path: '/me/demo', missing: false, git: true, branch: 'main', remote: '', kinds: [], launcher: false, branches: [], ...data },

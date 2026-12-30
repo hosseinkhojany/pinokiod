@@ -24,6 +24,12 @@ class Socket {
       if (ws._signedIn) ws.terminate()
     }
   }
+  // the rights of this person changed: what is open was opened with the old ones
+  closePerson(id) {
+    for (const ws of this.wss.clients) {
+      if (ws._person && ws._person.id === id) ws.terminate()
+    }
+  }
   inferLaunchSource(ws, req) {
     const fromReq = this.normalizeLaunchSource(req && req.source ? req.source : "")
     if (fromReq !== "unknown") {
@@ -174,7 +180,10 @@ class Socket {
                     (request.headers['x-forwarded-host'] || request.headers.host) +
                     request.url;
       ws._origin = request.headers.origin;
-      ws._signedIn = access.who(request) === "signed in"
+      const who = access.who(request)
+      ws._signedIn = who === "signed in"
+      // a developer, a viewer, or an admin who can stop being one
+      ws._person = who === "person" || who === "signed in" ? access.personOf(request) : null
       ws.on('close', () => {
         this.subscriptions.forEach((set, eventName) => {
           if (!set) {
@@ -195,7 +204,15 @@ class Socket {
       });
       ws.on('message', async (message, isBinary) => {
         let req
-        if (isBinary) {
+        if (who === "person") {
+          // only what people.js makes of it goes on
+          try { req = isBinary ? null : access.people.socketRequest(ws._person, JSON.parse(message)) } catch (_) { req = null }
+          if (req && req.kill) {
+            this.parent.kernel.shell.kill({ id: req.kill })
+            req = null
+          }
+          if (!req) return
+        } else if (isBinary) {
           const buffer = Buffer.from(message);
           const sepIndex = buffer.indexOf(0);
           if (sepIndex === -1) throw new Error("Missing metadata separator");

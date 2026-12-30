@@ -24,31 +24,38 @@
 const express = require("express")
 const Projects = require("../lib/projects")
 const Workspaces = require("../lib/workspaces")
-const { isSameOriginRequest } = require("../lib/privacy_filter_cache")
+const { ownPagesOnly } = require("../lib/access")
 
-module.exports = function registerProjectRoutes(app, { kernel, getPageContext = () => ({}), projects = new Projects({ kernel }), workspaces = new Workspaces({ kernel, projects }) }) {
+// req.person is a developer or viewer (server/lib/people.js), who was already checked: this only
+// leaves out what they can not use. It is not there for everybody else.
+module.exports = function registerProjectRoutes(app, { kernel, audit = () => {}, getPageContext = () => ({}), projects = new Projects({ kernel }), workspaces = new Workspaces({ kernel, projects }) }) {
   const router = express.Router()
-  const json = (fn) => async (req, res) => {
+  // `did` is what the log says about it
+  const json = (fn, did) => async (req, res) => {
     try {
-      res.json({ ok: true, ...(await fn(req)) })
+      const about = did && target(req)
+      const answer = await fn(req)
+      if (did) audit(req, `${did} ${about || (answer && (answer.project || {}).name) || ""}`.trim())
+      res.json({ ok: true, ...answer })
     } catch (error) {
       res.status(error.status || 500).json({ ok: false, error: error.message, changes: error.changes })
     }
   }
 
-  router.use((req, res, next) => {
-    res.set("Cache-Control", "no-store")
-    if (!isSameOriginRequest(req)) return res.status(403).json({ ok: false, error: "only from Pinokio's own pages" })
-    // a form on another site cannot send JSON
-    if (req.method === "POST" && !req.is("application/json")) return res.status(400).json({ ok: false, error: "bad request" })
-    next()
-  })
+  // "shop" or "shop, workspace feature/cart"
+  const target = (req) => {
+    const project = projects.list().find((item) => item.id === req.params.id)
+    const workspace = workspaces.list().find((item) => item.id === req.params.workspace)
+    return [project && project.name, workspace ? `workspace ${workspace.branch}` : req.body && req.body.branch && `workspace ${req.body.branch}`].filter(Boolean).join(", ")
+  }
+  router.use(ownPagesOnly)
 
   router.get("/", async (req, res, next) => {
     if (!kernel.homedir) return res.redirect("/home?mode=settings")
     try {
-      const items = await Promise.all(projects.list().map((project) => projects.describe(project)))
-      res.render("projects", { ...getPageContext(req), items, add: req.query.add === "1", defaultParent: projects.defaultParent })
+      const mine = projects.list().filter((project) => !req.person || req.person.projects.includes(project.id))
+      const items = await Promise.all(mine.map((project) => projects.describe(project)))
+      res.render("projects", { ...getPageContext(req), person: req.person || null, items, add: req.query.add === "1", defaultParent: projects.defaultParent })
     } catch (error) {
       next(error)
     }
@@ -59,21 +66,21 @@ module.exports = function registerProjectRoutes(app, { kernel, getPageContext = 
     if (!project) return res.status(404).send("Project not found")
     try {
       const items = await Promise.all(workspaces.of(project.id).map((item) => workspaces.inspect(item)))
-      res.render("project", { ...getPageContext(req), project: await projects.describe(project), workspace: null, workspaces: items })
+      res.render("project", { ...getPageContext(req), person: req.person || null, project: await projects.describe(project), workspace: null, workspaces: items })
     } catch (error) {
       next(error)
     }
   })
 
-  router.post("/open", json(async (req) => ({ project: await projects.open(req.body.path) })))
-  router.post("/clone", json(async (req) => ({ job: await projects.clone(req.body) })))
+  router.post("/open", json(async (req) => ({ project: await projects.open(req.body.path) }), "opened project"))
+  router.post("/clone", json(async (req) => ({ job: await projects.clone(req.body) }), "cloned a project"))
   router.get("/clone/:job", json((req) => projects.job(req.params.job)))
   router.post("/clone/:job/cancel", json((req) => projects.cancel(req.params.job)))
   router.post("/:id/reveal", json((req) => projects.reveal(projects.get(req.params.id))))
   router.post("/:id/remove", json((req) => {
     if (workspaces.of(req.params.id).length) throw Projects.fail(409, "Delete the workspaces of this project first.")
     projects.remove(req.params.id)
-  }))
+  }, "removed from the list:"))
 
   // The page of a workspace is the page of a project, for another folder
   router.get("/:id/workspaces/:workspace", async (req, res, next) => {
@@ -83,18 +90,18 @@ module.exports = function registerProjectRoutes(app, { kernel, getPageContext = 
     try {
       const workspace = await workspaces.inspect(found)
       const [folder, { remote }] = await Promise.all([projects.describe(workspace), projects.describe(project)])
-      res.render("project", { ...getPageContext(req), project: { ...folder, name: project.name, branch: workspace.branch, remote }, workspace, workspaces: [] })
+      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, name: project.name, branch: workspace.branch, remote }, workspace, workspaces: [] })
     } catch (error) {
       next(error)
     }
   })
   const one = (req) => [req.params.id, req.params.workspace]
-  router.post("/:id/workspaces", json(async (req) => ({ workspace: await workspaces.create(req.params.id, req.body.branch) })))
+  router.post("/:id/workspaces", json(async (req) => ({ workspace: await workspaces.create(req.params.id, req.body.branch) }), "created"))
   router.get("/:id/workspaces/:workspace/status", json(async (req) => ({ workspace: await workspaces.inspect(workspaces.get(...one(req))) })))
-  router.post("/:id/workspaces/:workspace/start", json(async (req) => ({ workspace: await workspaces.start(...one(req), req.body.command) })))
-  router.post("/:id/workspaces/:workspace/stop", json((req) => workspaces.stop(...one(req))))
+  router.post("/:id/workspaces/:workspace/start", json(async (req) => ({ workspace: await workspaces.start(...one(req), req.body.command) }), "started"))
+  router.post("/:id/workspaces/:workspace/stop", json((req) => workspaces.stop(...one(req)), "stopped"))
   router.post("/:id/workspaces/:workspace/reveal", json((req) => projects.reveal(workspaces.get(...one(req)))))
-  router.post("/:id/workspaces/:workspace/delete", json((req) => workspaces.delete(...one(req), { force: req.body.force === true })))
+  router.post("/:id/workspaces/:workspace/delete", json((req) => workspaces.delete(...one(req), { force: req.body.force === true }), "deleted"))
 
   app.use("/projects", router)
 }

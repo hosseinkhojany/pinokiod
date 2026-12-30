@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>People</title>
+  <link href="/css/fontawesome.min.css" rel="stylesheet">
+  <link href="/css/solid.min.css" rel="stylesheet">
+  <link href="/css/brands.min.css" rel="stylesheet">
+  <link href="/noty.css" rel="stylesheet">
+  <link href="/style.css" rel="stylesheet">
+  <link href="/task-launcher.css" rel="stylesheet">
+  <% if (agent === "electron") { %>
+    <link href="/electron.css" rel="stylesheet"/>
+  <% } %>
+  <style>
+    .person-projects { border: 0; padding: 0; margin: 0 }
+    .person-projects label { display: flex; gap: 8px; align-items: center; padding: 3px 0; overflow-wrap: anywhere }
+    .person + .person { border-top: 1px solid var(--task-border); margin-top: 20px; padding-top: 20px }
+    .person-log { width: 100%; border-collapse: collapse; font-size: 13px }
+    .person-log td { padding: 4px 12px 4px 0; vertical-align: top; overflow-wrap: anywhere }
+  </style>
+</head>
+<body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
+  <%- include('partials/app_navheader', { agent }) %>
+  <%
+    const roles = [["developer", "Developer"], ["viewer", "Viewer"], ["admin", "Admin"]]
+    const fields = (person) => { %>
+      <label class="task-field">
+        <span class="task-label">Name</span>
+        <input class="task-input" name="name" value="<%= person.name %>" maxlength="60" autocomplete="off" required>
+      </label>
+      <label class="task-field">
+        <span class="task-label">Role</span>
+        <select class="task-input" name="role">
+          <% roles.forEach(([value, label]) => { %><option value="<%= value %>" <%= person.role === value ? "selected" : "" %>><%= label %></option><% }) %>
+        </select>
+      </label>
+      <fieldset class="person-projects" data-person-projects <%= person.role === "admin" ? "hidden" : "" %>>
+        <legend class="task-label">Projects</legend>
+        <% projects.forEach((project) => { %>
+          <label><input type="checkbox" name="projects" value="<%= project.id %>" <%= person.projects.includes(project.id) ? "checked" : "" %>> <%= project.name %> <span class="task-detail-meta"><%= project.path %></span></label>
+        <% }) %>
+        <% if (!projects.length) { %><p class="task-detail-meta">No projects yet. Add one on the Projects page first.</p><% } %>
+      </fieldset>
+  <% } %>
+  <main>
+  <div class="task-container">
+  <section class="task-shell">
+    <header class="task-shell-header">
+      <div class="task-shell-header-main">
+        <h1 class="task-title">People</h1>
+        <p class="task-description">Who else may use this Pinokio. Each person signs in with a code of their own, at the address on the Home Server or Remote page.</p>
+      </div>
+    </header>
+    <div class="task-shell-body">
+      <div class="task-status error" role="alert" data-people-error hidden></div>
+      <section class="task-section">
+        <div class="task-section-head"><h2 class="task-section-title">Roles</h2></div>
+        <p class="task-detail-meta"><strong>Admin</strong> can do everything here, also on this page.</p>
+        <p class="task-detail-meta"><strong>Developer</strong> gets workspaces, commands and terminals in the chosen projects. Commands run as you on this computer and can read and change all your files. Give this role only to people you trust with that.</p>
+        <p class="task-detail-meta"><strong>Viewer</strong> sees the chosen projects, their workspaces and what runs there. Viewers can't run or change anything.</p>
+      </section>
+      <section class="task-section">
+        <div class="task-section-head"><h2 class="task-section-title">On the list</h2></div>
+        <% people.forEach((person) => { %>
+          <form class="task-grid person" data-person="<%= person.id %>" data-person-name="<%= person.name %>">
+            <p>Code: <strong><%= person.code %></strong> <span class="task-detail-meta">Give it only to <%= person.name %>.</span></p>
+            <% fields(person) %>
+            <div class="task-actions">
+              <button class="task-button primary" type="submit">Save</button>
+              <button class="task-button" type="button" data-person-code>New code</button>
+              <button class="task-button danger" type="button" data-person-remove>Remove</button>
+            </div>
+          </form>
+        <% }) %>
+        <% if (!people.length) { %><p class="task-empty-copy">Nobody yet. Only you can use this Pinokio.</p><% } %>
+      </section>
+      <section class="task-section">
+        <div class="task-section-head"><h2 class="task-section-title">Add a person</h2></div>
+        <form class="task-grid" data-person="">
+          <% fields({ name: "", role: "viewer", projects: [] }) %>
+          <div class="task-actions"><button class="task-button primary" type="submit">Add</button></div>
+        </form>
+      </section>
+      <section class="task-section">
+        <div class="task-section-head"><h2 class="task-section-title">What happened</h2></div>
+        <% if (recent.length) { %>
+          <table class="person-log">
+            <% recent.forEach((item) => { %><tr><td><time datetime="<%= item.at %>"><%= item.at.slice(0, 16).replace("T", " ") %></time></td><td><%= item.who %></td><td><%= item.what %></td></tr><% }) %>
+          </table>
+        <% } else { %><p class="task-empty-copy">Nothing yet.</p><% } %>
+      </section>
+    </div>
+  </section>
+  </div>
+  <%- include('partials/main_sidebar', { selected: 'people' }) %>
+  </main>
+  <%- include('partials/app_common_scripts') %>
+  <script src="/people.js"></script>
+</body>
+</html>

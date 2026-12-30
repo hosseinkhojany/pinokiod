@@ -15,11 +15,12 @@
     <link href="/electron.css" rel="stylesheet"/>
   <% } %>
 </head>
-<body class="<%= theme %> main-sidebar-page task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
-  <%- include('partials/app_navheader', { agent }) %>
+<body class="<%= theme %> <%= person ? "" : "main-sidebar-page" %> task-launcher-page task-page task-library-page" data-agent="<%= agent %>">
+  <%- person ? include('partials/person_header', { person }) : include('partials/app_navheader', { agent }) %>
   <main>
   <div class="task-container">
   <%
+    const mayRun = !person || person.role === "developer"
     const home = `/projects/${workspace ? workspace.project_id : project.id}`
     const status = (item) => item.missing ? ["Folder not found", "warning"] : item.running ? ["Running", "accent"] : ["Stopped", "neutral"]
     const terminals = (item) => item.terminals ? `${item.terminals} terminal${item.terminals === 1 ? "" : "s"} open` : ""
@@ -33,10 +34,10 @@
       <div class="task-header-actions">
         <% if (workspace) { %>
           <a class="task-link-button" href="<%= home %>"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>Project</span></a>
-          <button class="task-button danger" type="button" data-workspace-delete>Delete workspace</button>
+          <% if (mayRun) { %><button class="task-button danger" type="button" data-workspace-delete>Delete workspace</button><% } %>
         <% } else { %>
           <a class="task-link-button" href="/projects"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>All projects</span></a>
-          <button class="task-button danger" type="button" data-project-remove>Remove from list</button>
+          <% if (!person) { %><button class="task-button danger" type="button" data-project-remove>Remove from list</button><% } %>
         <% } %>
       </div>
     </header>
@@ -55,6 +56,10 @@
                 <span class="task-detail-meta" data-workspace-terminals><%= terminals(workspace) %></span>
               </div>
             </div>
+            <% if (!mayRun) { %>
+              <p class="task-detail-meta"><%= workspace.command ? `Start command: ${workspace.command}` : "No start command yet" %></p>
+              <% if (workspace.running) { %><a class="task-link-button" href="<%= workspace.shell %>">Show output</a><% } %>
+            <% } else { %>
             <form class="task-grid" data-workspace-run data-running="<%= workspace.running %>" data-terminals="<%= workspace.terminals %>" data-shell="<%= workspace.shell %>">
               <label class="task-field">
                 <span class="task-label">Start command</span>
@@ -64,10 +69,13 @@
                 <button class="task-button primary" type="submit">Start</button>
                 <button class="task-button task-hidden" type="button" data-workspace-stop>Stop</button>
                 <button class="task-button task-hidden" type="button" data-workspace-show>Show output</button>
+                <% if (person) { %><a class="task-link-button" href="/shell/workspace-<%= workspace.id %>-terminal?session=<%= crypto.randomUUID() %>">New terminal</a><% } %>
               </div>
             </form>
+            <% } %>
           </section>
         <% } %>
+        <% if (!person) { %>
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Open in</h2></div>
           <div class="task-actions" data-project-tools>
@@ -79,6 +87,7 @@
             </button>
           </div>
         </section>
+        <% } %>
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Details</h2></div>
           <% if (project.kinds.length || project.launcher) { %>
@@ -118,7 +127,7 @@
               <% }) %>
             </div>
           <% } %>
-          <% if (!project.missing && project.git) { %>
+          <% if (!project.missing && project.git && mayRun) { %>
             <form class="task-grid" style="margin-top: 16px" data-workspace-new>
               <label class="task-field">
                 <span class="task-label">New workspace for branch</span>
@@ -127,7 +136,7 @@
               <datalist id="project-branches"><% project.branches.forEach((name) => { %><option value="<%= name %>"></option><% }) %></datalist>
               <div class="task-actions"><button class="task-button" type="submit">Create workspace</button></div>
             </form>
-          <% } else if (!project.missing) { %>
+          <% } else if (!project.missing && !project.git) { %>
             <p class="task-detail-meta">Workspaces need a Git repository.</p>
           <% } %>
         </section>
@@ -136,10 +145,14 @@
     </div>
   </section>
   </div>
-  <%- include('partials/main_sidebar', { selected: 'projects' }) %>
+  <%- person ? "" : include('partials/main_sidebar', { selected: 'projects' }) %>
   </main>
+  <% if (person) { %>
+  <script src="/sweetalert2.js"></script>
+  <% } else { %>
   <%- include('partials/app_common_scripts') %>
   <script src="/home-shell.js"></script>
+  <% } %>
   <script src="/projects.js"></script>
 </body>
 </html>

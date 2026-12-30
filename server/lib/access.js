@@ -1,19 +1,24 @@
 // Decides who may use the server. Every page and call here can end in a command on this computer.
 //
 //   this computer   a program here, or a browser here that opened localhost
-//   remote          a device of the user's Tailscale network: Tailscale signed it in
-//   signed in       any other device, after it entered the access code once
+//   remote          a device of the user that owns the Tailscale network: Tailscale says who asks
+//   signed in       any other device, after it entered the access code, or the code of an admin
+//   person          a device with the code of a developer or viewer: only what people.js names
 //
 // Other devices can connect only while Home Server is on. A page of another website may not use
 // the server at all, not even in a browser on this computer: see refusal().
 const crypto = require("crypto")
+const path = require("path")
 const cors = require("cors")
 const express = require("express")
 const escapeHtml = require("escape-html")
+const People = require("./people")
+const { isSameOriginRequest } = require("./privacy_filter_cache")
 
 const STORE_KEY = "access_login"
 const COOKIE = "pinokio_access"
 const LOGIN_PATH = "/access"
+const LOGOUT_PATH = "/access/sign-out"
 // no 0, O, 1, I or L: people read it from one screen and type it on another
 const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const CODE_LENGTH = 8
@@ -70,7 +75,7 @@ code { display: block; overflow-wrap: anywhere; padding: .6rem; margin: 1rem 0; 
 </style></head><body><main><h1>${title}</h1>${body}</main></body></html>`
 
 const loginPage = (next, error = "") => page("Enter the access code", `
-<p>You find the code on the computer that runs Pinokio, on its Home Server page.</p>
+<p>Enter the code you were given. The owner of this Pinokio finds theirs on its Home Server page.</p>
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ""}
 <form method="post" action="${LOGIN_PATH}">
 <input type="hidden" name="next" value="${escapeHtml(next)}">
@@ -84,10 +89,17 @@ const linkPage = (target) => page("Open this page in Pinokio?", `
 <code>${escapeHtml(target)}</code>
 <a class="button" href="${escapeHtml(target)}">Open in Pinokio</a>`)
 
+const newCode = () => ({
+  code: Array.from({ length: CODE_LENGTH }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join(""),
+  token: crypto.randomBytes(32).toString("hex"),
+})
+const readable = (code) => code.replace(/^(.{4})/, "$1-")
+
 class Access {
   constructor({ kernel }) {
     this.kernel = kernel
     this.wrong = { count: 0, since: 0 }
+    this.people = new People({ kernel, newCode })
   }
   homeServerOn() {
     return !!(this.kernel.peer && this.kernel.peer.peer_active)
@@ -105,17 +117,20 @@ class Access {
   }
   // A new code; every device that is signed in has to enter it
   renew() {
-    const code = Array.from({ length: CODE_LENGTH }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join("")
-    this.saved = { code, token: crypto.randomBytes(32).toString("hex") }
+    this.saved = newCode()
     this.kernel.store.set(STORE_KEY, this.saved)
     return this.saved
   }
   code() {
-    return this.login().code.replace(/^(.{4})/, "$1-")
+    return readable(this.login().code)
   }
-  isSignedIn(req) {
+  // The person whose code this device entered: one of the list, { role: "admin" } for the access
+  // code, or null
+  personOf(req) {
     const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?:;|$)`).exec(req.headers.cookie || "")
-    return !!cookie && same(cookie[1], this.login().token)
+    if (!cookie) return null
+    if (same(cookie[1], this.login().token)) return { name: "Access code", role: "admin" }
+    return this.people.list().find((person) => same(cookie[1], person.token)) || null
   }
 
   // ---- who is asking -------------------------------------------------------
@@ -138,7 +153,12 @@ class Access {
       if (isLoopback(from) && isLoopback(visitor) && isThisComputer(host)) return "this computer"
       // Pinokio's own proxies pass on any Host, so theirs does not show that it came from Tailscale
       const anywhere = this.kernel.anywhere
-      if (isLoopback(from) && isTailscale(visitor) && !req.headers["x-pinokio-router"] && anywhere && anywhere.isNodeHost(req.headers.host)) return "remote"
+      if (isLoopback(from) && isTailscale(visitor) && !req.headers["x-pinokio-router"] && anywhere && anywhere.isNodeHost(req.headers.host)) {
+        // Others can be in the same network. Tailscale sets this header itself and drops a forged one.
+        const owner = anywhere.accountFrom(anywhere.lastStatus)
+        const user = String(req.headers["tailscale-user-login"] || "").toLowerCase()
+        if (user && owner && user === owner.email.toLowerCase()) return "remote"
+      }
     } else if (isLoopback(from)) {
       // another name means a proxy that does not say so, or a website whose name leads here
       if (isThisComputer(host)) return "this computer"
@@ -147,7 +167,26 @@ class Access {
       // server there that a link came from another website.
       return "this computer"
     }
-    return this.isSignedIn(req) ? "signed in" : ""
+    const person = this.personOf(req)
+    return person ? (person.role === "admin" ? "signed in" : "person") : ""
+  }
+  // For the log
+  nameOf(req) {
+    const who = this.who(req)
+    if (who === "this computer") return "This computer"
+    if (who === "remote") return `Remote: ${req.headers["tailscale-user-login"]}`
+    return who ? this.personOf(req).name : `Unknown: ${plainAddress(String(req.headers["x-forwarded-for"] || "").split(",").pop()) || this.addressOf(req)}`
+  }
+  audit(req, what) {
+    this.people.audit(this.nameOf(req), what)
+  }
+  // Stricter than the guard, which also lets pages of local apps in: for calls that give access
+  static ownPagesOnly(req, res, next) {
+    res.set("Cache-Control", "no-store")
+    if (!isSameOriginRequest(req)) return res.status(403).json({ ok: false, error: "only from Pinokio's own pages" })
+    // a form on another site cannot send JSON
+    if (req.method === "POST" && !req.is("application/json")) return res.status(400).json({ ok: false, error: "bad request" })
+    next()
   }
   isOwnPage(url, host) {
     const name = url && /^https?:$/.test(url.protocol) ? nameOf(url) : ""
@@ -207,11 +246,15 @@ class Access {
       if (now - this.wrong.since > 60000) this.wrong = { count: 0, since: now }
       // shortcut: counted for all devices together, so one can lock the others out; count per device if that happens
       if (this.wrong.count >= WRONG_CODES_A_MINUTE) return res.status(429).send(loginPage(next, "Too many wrong codes. Wait a minute, then try again."))
-      if (!same(String(req.body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), this.login().code)) {
+      const code = String(req.body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "")
+      const found = [{ name: "Access code", ...this.login() }, ...this.people.list()].find((item) => same(code, item.code))
+      if (!found) {
         this.wrong.count += 1
+        this.audit(req, "entered a wrong code")
         return res.status(401).send(loginPage(next, "This code is not right."))
       }
-      res.cookie(COOKIE, this.login().token, {
+      this.people.audit(found.name, "signed in")
+      res.cookie(COOKIE, found.token, {
         httpOnly: true,
         sameSite: "strict",
         secure: req.headers["x-forwarded-proto"] === "https",
@@ -219,8 +262,32 @@ class Access {
       })
       res.redirect(303, next)
     })
+    router.post(LOGOUT_PATH, (req, res) => {
+      res.clearCookie(COOKIE)
+      res.redirect(303, LOGIN_PATH)
+    })
+    // Developers and viewers: nothing behind this answers them but what people.js names
+    const files = express.static(path.resolve(__dirname, "../public"), { index: false })
+    router.use((req, res, next) => {
+      if (this.who(req) !== "person") return next()
+      const person = this.personOf(req)
+      req.person = person
+      if (req.method === "GET" && req.path === "/") return res.redirect("/projects")
+      if (this.people.may(person, req.method, req.path)) {
+        if (!req.path.startsWith("/shell/")) return next()
+        const query = this.people.shellQuery(person, req.path, req.query)
+        if (query) {
+          req.query = query
+          res.locals.lookOnly = person.role === "viewer"
+          if (query.input) this.audit(req, `opened a terminal in ${decodeURIComponent(query.path)}`)
+          return next()
+        }
+      }
+      files(req, res, () => res.status(403).json({ ok: false, error: "You have no access to this." }))
+    })
     return router
   }
 }
 
 module.exports = Access
+module.exports.readable = readable
