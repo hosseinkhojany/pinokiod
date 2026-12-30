@@ -12,7 +12,9 @@ const read = (name) => fs.readFileSync(path.join(server, name), 'utf8')
 const view = (name, data) => ejs.renderFile(path.join(server, 'views', name), { theme: 'light', agent: 'web', ...data })
 const list = (data = {}) => view('projects.ejs', { items: [], add: false, defaultParent: '/me/pinokio-projects', ...data })
 const project = (data = {}) => view('project.ejs', {
-  project: { id: 'p1', name: 'demo', path: '/me/demo', missing: false, git: true, branch: 'main', remote: '', kinds: [], launcher: false, ...data },
+  project: { id: 'p1', name: 'demo', path: '/me/demo', missing: false, git: true, branch: 'main', remote: '', kinds: [], launcher: false, branches: [], ...data },
+  workspace: null,
+  workspaces: [],
 })
 
 async function run(t, html, { url = 'http://localhost:42000/projects', answer = () => ({ ok: true }), confirm = true } = {}) {
@@ -227,4 +229,101 @@ test('Remove asks first', async (t) => {
   yes.$('[data-project-remove]').click()
   await yes.until(() => yes.went.length)
   assert.deepEqual([yes.calls, yes.went], [[['/projects/p1/remove', {}]], ['/projects']])
+})
+
+// ---- workspaces ---------------------------------------------------------------
+const workspace = (data = {}) => ({ id: 'w1', project_id: 'p1', path: '/me/ws', branch: 'x', command: 'npm run dev', missing: false, running: false, terminals: 0, shell: '/shell/workspace-w1?session=w1&path=%2Fme%2Fws', ...data })
+const workspacePage = (data) => view('project.ejs', {
+  project: { id: 'w1', name: 'demo', path: '/me/ws', missing: false, git: true, branch: 'x', remote: '', kinds: [], launcher: false, branches: [] },
+  workspace: workspace(data),
+  workspaces: [],
+})
+// what the page asks, and the answers to it; the plugin menu is not of interest here
+async function runWorkspace(t, data, { answers = {}, confirm } = {}) {
+  let now = workspace(data)
+  const page = await run(t, await workspacePage(data), {
+    confirm,
+    answer: (to, sent) => {
+      if (to === '/api/plugin/menu') return { ok: true, menu: [] }
+      if (to.endsWith('/start')) now = { ...now, running: true, command: sent.command }
+      if (to.endsWith('/stop')) now = { ...now, running: false, terminals: 0 }
+      const action = to.split('/').pop()
+      return answers[action] ? answers[action](sent) : { ok: true, workspace: now }
+    },
+  })
+  const opened = []
+  page.window.PinokioAgentBar = { openShell: (shell, folder) => opened.push([shell.href, folder]) }
+  const asked = () => page.calls.map(([to]) => to.split('/').pop()).filter((to) => to !== 'menu')
+  const button = (text) => [...page.window.document.querySelectorAll('button')].find((node) => node.textContent.trim() === text)
+  const badge = () => page.$('[data-workspace-status]').textContent
+  return { ...page, opened, asked, button, badge }
+}
+
+test('Create workspace sends the branch and goes to the new workspace, or says why not', async (t) => {
+  let ok = false
+  const page = await run(t, await project({ branches: ['main', 'dev'] }), { answer: (to) => (to.endsWith('/workspaces') ? (ok ? { ok, workspace: { id: 'w1' } } : { ok, error: 'taken' }) : { menu: [] }) })
+  assert.deepEqual([...page.window.document.querySelectorAll('#project-branches option')].map((node) => node.value), ['main', 'dev'])
+  const create = () => page.$('[data-workspace-new]').dispatchEvent(new page.window.Event('submit', { cancelable: true }))
+  page.type('branch', 'x')
+  create()
+  await page.until(() => !page.$('[data-project-error]').hidden)
+  assert.deepEqual([page.$('[data-project-error]').textContent, page.$('[data-workspace-new] button').disabled], ['taken', false])
+  ok = true
+  create()
+  await page.until(() => page.went.length)
+  assert.deepEqual(page.calls.at(-1), ['/projects/p1/workspaces', { branch: 'x' }])
+  assert.deepEqual(page.went, ['/projects/p1/workspaces/w1'])
+  assert.equal(new JSDOM(await project({ git: false })).window.document.querySelector('[data-workspace-new]'), null)
+})
+
+test('Start runs the command and shows it, Restart and Stop follow', async (t) => {
+  const page = await runWorkspace(t, {})
+  const hidden = (text) => page.button(text).classList.contains('task-hidden')
+  assert.deepEqual([page.badge(), hidden('Stop'), hidden('Show output')], ['Stopped', true, true])
+  page.type('command', 'npm start')
+  const submit = () => page.$('[data-workspace-run]').dispatchEvent(new page.window.Event('submit', { cancelable: true }))
+  submit()
+  await page.until(() => page.button('Restart') && !page.button('Restart').disabled && !page.button('Stop').disabled)
+  assert.deepEqual(page.calls.find(([to]) => to.endsWith('/start')), ['/projects/p1/workspaces/w1/start', { command: 'npm start' }])
+  assert.deepEqual([hidden('Stop'), hidden('Show output')], [false, false])
+  assert.deepEqual([page.badge(), page.opened], ['Running', [['/shell/workspace-w1?session=w1&path=%2Fme%2Fws', '/me/ws']]])
+  submit()
+  await page.until(() => page.opened.length === 2 && !page.button('Stop').disabled)
+  assert.deepEqual(page.asked(), ['start', 'status', 'stop', 'start', 'status'])
+  page.button('Stop').click()
+  await page.until(() => page.button('Start') && !page.button('Start').disabled)
+  assert.deepEqual([page.badge(), hidden('Stop')], ['Stopped', true])
+})
+
+test('open terminals are named before they are stopped, and the status follows Pinokio', async (t) => {
+  const page = await runWorkspace(t, { terminals: 2 }, { confirm: false })
+  assert.equal(page.$('[data-workspace-terminals]').textContent, '2 terminals open')
+  page.button('Stop').click()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(page.asked(), [])
+  const ended = await runWorkspace(t, { running: true }, { answers: { status: () => ({ ok: true, workspace: workspace() }) } })
+  assert.equal(ended.badge(), 'Running')
+  await ended.until(() => ended.badge() === 'Stopped')
+})
+
+test('Delete workspace asks, and asks again when work would be lost', async (t) => {
+  const no = await runWorkspace(t, {}, { confirm: false })
+  no.button('Delete workspace').click()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(no.asked(), [])
+  const asked = []
+  const page = await runWorkspace(t, {}, { answers: { delete: (sent) => (sent.force ? { ok: true } : { ok: false, error: 'changes', changes: [' M a.txt', '?? b'] }) } })
+  page.window.Swal.fire = async ({ title, text }) => { asked.push([title, text]); return { isConfirmed: asked.length < 3 } }
+  page.button('Delete workspace').click()
+  await page.until(() => page.went.length)
+  assert.match(asked[0][1], /\/me\/ws .*\.env.*branch and its commits stay/)
+  assert.equal(asked[1][1], ' M a.txt\n?? b')
+  assert.deepEqual([page.calls.filter(([to]) => to.endsWith('/delete')).map(([, sent]) => sent), page.went], [[{}, { force: true }], ['/projects/p1']])
+  // the second question answered with no
+  const kept = await runWorkspace(t, {}, { answers: { delete: () => ({ ok: false, error: 'changes', changes: ['x'] }) } })
+  let times = 0
+  kept.window.Swal.fire = async () => ({ isConfirmed: (times += 1) === 1 })
+  kept.button('Delete workspace').click()
+  await kept.until(() => times === 2 && !kept.button('Delete workspace').disabled)
+  assert.deepEqual([kept.went, kept.$('[data-project-error]').hidden], [[], true])
 })

@@ -155,7 +155,7 @@ test('a folder that went away is said to be missing and is not made again', asyn
   const project = await projects.open(make(path.join(root, 'gone'), { 'a.txt': '' }))
   fs.rmSync(project.path, { recursive: true })
   assert.equal((await projects.describe(project)).missing, true)
-  await assert.rejects(projects.reveal(project.id), status(404))
+  await assert.rejects(projects.reveal(project), status(404))
   assert.equal(fs.existsSync(project.path), false)
 })
 

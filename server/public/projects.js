@@ -15,7 +15,7 @@
       body: JSON.stringify(body),
     })
     const payload = await response.json().catch(() => ({}))
-    if (!response.ok || !payload.ok) throw new Error(payload.error || `Pinokio answered ${response.status}.`)
+    if (!response.ok || !payload.ok) throw Object.assign(new Error(payload.error || `Pinokio answered ${response.status}.`), { changes: payload.changes })
     return payload
   }
 
@@ -181,29 +181,113 @@
     return
   }
 
-  // ---- one project ----------------------------------------------------------
-  const { projectId: id, projectName: name, projectPath: folder } = $("[data-project-id]").dataset
+  // ---- one project, or one workspace of it ------------------------------------
+  const { projectApi: api, projectName: name, projectPath: folder } = $("[data-project-api]").dataset
+  const on = (selector, type, action) => {
+    const node = $(selector)
+    if (node) node.addEventListener(type, action)
+  }
+  const ask = async (title, text, confirmButtonText) => (await Swal.fire({
+    title,
+    text,
+    showCancelButton: true,
+    confirmButtonText,
+    focusCancel: true,
+    reverseButtons: true,
+    buttonsStyling: false,
+    customClass: { confirmButton: "task-button danger", cancelButton: "task-button" },
+  })).isConfirmed
 
-  $("[data-project-remove]").addEventListener("click", async () => {
-    const { isConfirmed } = await Swal.fire({
-      title: "Remove from list?",
-      text: `${name} leaves this list. Its folder and files stay where they are.`,
-      showCancelButton: true,
-      confirmButtonText: "Remove",
-      focusCancel: true,
-      reverseButtons: true,
-      buttonsStyling: false,
-      customClass: { confirmButton: "task-button danger", cancelButton: "task-button" },
-    })
-    if (!isConfirmed) return
-    call(`/projects/${id}/remove`, {}).then(() => { location.href = "/projects" }, (error) => showError(error.message))
+  on("[data-project-remove]", "click", async () => {
+    if (!await ask("Remove from list?", `${name} leaves this list. Its folder and files stay where they are.`, "Remove")) return
+    call(`${api}/remove`, {}).then(() => { location.href = "/projects" }, (error) => showError(error.message))
   })
+  on("[data-workspace-new]", "submit", async (event) => {
+    event.preventDefault()
+    const button = $("button", event.target)
+    showError("")
+    button.disabled = true
+    button.textContent = "Creating…"
+    try {
+      const { workspace } = await call(`${api}/workspaces`, { branch: $("[name=branch]").value })
+      location.href = `${api}/workspaces/${workspace.id}`
+    } catch (error) {
+      showError(error.message)
+      button.disabled = false
+      button.textContent = "Create workspace"
+    }
+  })
+  on("[data-workspace-delete]", "click", async (event) => {
+    const button = event.currentTarget
+    if (!await ask("Delete this workspace?", `This stops everything in it and deletes ${folder} with all files, also those that Git ignores, such as .env. The branch and its commits stay in the project.`, "Delete")) return
+    showError("")
+    button.disabled = true
+    try {
+      await call(`${api}/delete`, {}).catch(async (error) => {
+        if (!error.changes) throw error
+        if (await ask("Delete work that is not committed?", error.changes.join("\n"), "Delete anyway")) return call(`${api}/delete`, { force: true })
+        throw new Error("")
+      })
+      location.href = api.replace(/\/workspaces\/.*/, "")
+    } catch (error) {
+      showError(error.message)
+      button.disabled = false
+    }
+  })
+
+  const run = $("[data-workspace-run]")
+  if (run) {
+    const [start, stop, show] = ["[type=submit]", "[data-workspace-stop]", "[data-workspace-show]"].map((selector) => $(selector, run))
+    let { shell } = run.dataset
+    let running = run.dataset.running === "true"
+    let terminals = Number(run.dataset.terminals)
+    const draw = (workspace) => {
+      if (workspace) ({ running, terminals, shell } = workspace)
+      const badge = $("[data-workspace-status]")
+      badge.textContent = running ? "Running" : "Stopped"
+      badge.className = `task-badge task-badge-${running ? "accent" : "neutral"}`
+      $("[data-workspace-terminals]").textContent = terminals ? `${terminals} terminal${terminals === 1 ? "" : "s"} open` : ""
+      start.textContent = running ? "Restart" : "Start"
+      stop.classList.toggle("task-hidden", !running && !terminals)
+      show.classList.toggle("task-hidden", !running)
+    }
+    const look = () => call(`${api}/status`).then(({ workspace }) => draw(workspace))
+    const showOutput = () => {
+      const bar = window.PinokioAgentBar
+      if (!(bar && bar.openShell && bar.openShell({ href: shell, label: `${name}: ${$("[name=command]").value}` }, folder))) location.href = shell
+    }
+    // Restart and Stop end the terminals too, and an agent can be at work in one
+    const mayStop = () => !terminals || ask("Stop everything in this workspace?", `${terminals} open terminal${terminals === 1 ? " ends" : "s end"} too.`, "Stop")
+    const act = async (action) => {
+      showError("")
+      for (const button of [start, stop, show]) button.disabled = true
+      await action().catch((error) => showError(error.message))
+      await look().catch((error) => showError(error.message))
+      for (const button of [start, stop, show]) button.disabled = false
+    }
+    run.addEventListener("submit", async (event) => {
+      event.preventDefault()
+      const again = running
+      if (again && !await mayStop()) return
+      act(async () => {
+        if (again) await call(`${api}/stop`, {})
+        const { workspace } = await call(`${api}/start`, { command: $("[name=command]").value })
+        draw(workspace)
+        if (running) showOutput()
+      })
+    })
+    stop.addEventListener("click", async () => { if (await mayStop()) act(() => call(`${api}/stop`, {})) })
+    show.addEventListener("click", showOutput)
+    // the command can end by itself, and terminals come and go
+    setInterval(() => { if (!document.hidden && !start.disabled) look().catch(() => {}) }, 3000)
+    draw()
+  }
 
   const tools = $("[data-project-tools]")
   if (!tools) return
   $("[data-project-reveal]").addEventListener("click", () => {
     showError("")
-    call(`/projects/${id}/reveal`, {}).catch((error) => showError(error.message))
+    call(`${api}/reveal`, {}).catch((error) => showError(error.message))
   })
   // One button for each desktop plugin (VS Code, Cursor, ...), opened the way the bar at the top opens it
   fetch("/api/plugin/menu").then((response) => response.json()).then(({ menu }) => {

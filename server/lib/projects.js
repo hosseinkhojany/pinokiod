@@ -177,12 +177,18 @@ class Projects {
       remote: remote ? withoutLogin(String(remote)) : "",
       kinds: [...new Set(MANIFESTS.filter(([match]) => has(match)).map(([, kind]) => kind))],
       launcher: has("pinokio.js"),
+      branches: isGit ? await this.branches(repo) : [],
     }
   }
 
+  // To choose from: the branches here, and those of the remote
+  async branches(repo) {
+    const names = await Promise.all([git.listBranches(repo), git.listBranches({ ...repo, remote: "origin" })].map((list) => list.catch(() => [])))
+    return [...new Set(names.flat())].filter((name) => name !== "HEAD")
+  }
+
   // Shows the folder in the system's file manager. No shell: a folder's name can hold shell commands.
-  async reveal(id) {
-    const { path: folder } = this.get(id)
+  async reveal({ path: folder }) {
     await resolveFolder(folder)
     const child = process.platform === "win32"
       ? spawn("explorer.exe", [`"${folder}"`], { windowsVerbatimArguments: true, stdio: "ignore" })
@@ -292,3 +298,5 @@ class Projects {
 module.exports = Projects
 module.exports.parseCloneUrl = parseCloneUrl
 module.exports.withoutLogin = withoutLogin
+module.exports.fail = fail
+module.exports.text = text

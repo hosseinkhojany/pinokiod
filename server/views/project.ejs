@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title><%= project.name %></title>
+  <title><%= project.name %><%= workspace ? `: ${workspace.branch || "workspace"}` : "" %></title>
   <link href="/css/fontawesome.min.css" rel="stylesheet">
   <link href="/css/solid.min.css" rel="stylesheet">
   <link href="/css/brands.min.css" rel="stylesheet">
@@ -19,15 +19,25 @@
   <%- include('partials/app_navheader', { agent }) %>
   <main>
   <div class="task-container">
-  <section class="task-shell" data-project-id="<%= project.id %>" data-project-name="<%= project.name %>" data-project-path="<%= project.path %>">
+  <%
+    const home = `/projects/${workspace ? workspace.project_id : project.id}`
+    const status = (item) => item.missing ? ["Folder not found", "warning"] : item.running ? ["Running", "accent"] : ["Stopped", "neutral"]
+    const terminals = (item) => item.terminals ? `${item.terminals} terminal${item.terminals === 1 ? "" : "s"} open` : ""
+  %>
+  <section class="task-shell" data-project-api="<%= workspace ? `${home}/workspaces/${workspace.id}` : home %>" data-project-name="<%= project.name %>" data-project-path="<%= project.path %>">
     <header class="task-shell-header">
       <div class="task-shell-header-main">
-        <h1 class="task-title"><%= project.name %></h1>
-        <p class="task-description"><code><%= project.path %></code></p>
+        <h1 class="task-title"><%= project.name %><% if (workspace) { %> <i class="fa-solid fa-code-branch" aria-hidden="true"></i> <%= workspace.branch || "No branch checked out" %><% } %></h1>
+        <p class="task-description" style="overflow-wrap: anywhere"><code><%= project.path %></code></p>
       </div>
       <div class="task-header-actions">
-        <a class="task-link-button" href="/projects"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>All projects</span></a>
-        <button class="task-button danger" type="button" data-project-remove>Remove from list</button>
+        <% if (workspace) { %>
+          <a class="task-link-button" href="<%= home %>"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>Project</span></a>
+          <button class="task-button danger" type="button" data-workspace-delete>Delete workspace</button>
+        <% } else { %>
+          <a class="task-link-button" href="/projects"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i><span>All projects</span></a>
+          <button class="task-button danger" type="button" data-project-remove>Remove from list</button>
+        <% } %>
       </div>
     </header>
     <div class="task-shell-body">
@@ -35,10 +45,33 @@
         <%# No terminal or editor here: opening a shell would make the folder again %>
         <div class="task-status error">Folder not found. It was moved, renamed or deleted, or Pinokio may not read it.</div>
       <% } else { %>
+        <% if (workspace) { %>
+          <section class="task-section">
+            <div class="task-section-head">
+              <%# on the left: the window with the output covers the right side %>
+              <div class="task-list-title-row" role="status">
+                <h2 class="task-section-title">Run</h2>
+                <span class="task-badge task-badge-<%= status(workspace)[1] %>" data-workspace-status><%= status(workspace)[0] %></span>
+                <span class="task-detail-meta" data-workspace-terminals><%= terminals(workspace) %></span>
+              </div>
+            </div>
+            <form class="task-grid" data-workspace-run data-running="<%= workspace.running %>" data-terminals="<%= workspace.terminals %>" data-shell="<%= workspace.shell %>">
+              <label class="task-field">
+                <span class="task-label">Start command</span>
+                <input class="task-input" name="command" value="<%= workspace.command %>" placeholder="npm run dev" autocomplete="off" spellcheck="false" required>
+              </label>
+              <div class="task-actions">
+                <button class="task-button primary" type="submit">Start</button>
+                <button class="task-button task-hidden" type="button" data-workspace-stop>Stop</button>
+                <button class="task-button task-hidden" type="button" data-workspace-show>Show output</button>
+              </div>
+            </form>
+          </section>
+        <% } %>
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Open in</h2></div>
           <div class="task-actions" data-project-tools>
-            <button class="task-button home-shell-button" type="button" data-shell-folder="<%= project.path %>" data-shell-name="<%= project.name %>" aria-haspopup="menu" aria-expanded="false">
+            <button class="task-button home-shell-button" type="button" data-shell-folder="<%= project.path %>" data-shell-name="<%= project.name %><%= workspace ? ` ${workspace.branch}` : "" %>" aria-haspopup="menu" aria-expanded="false">
               <i class="fa-solid fa-terminal" aria-hidden="true"></i> Terminal
             </button>
             <button class="task-button" type="button" data-project-reveal>
@@ -59,6 +92,43 @@
             <p class="task-detail-meta task-detail-meta-item"><%= project.remote ? `Remote: ${project.remote}` : "No remote" %></p>
           <% } else { %>
             <p class="task-detail-meta">Not a Git repository</p>
+          <% } %>
+        </section>
+      <% } %>
+      <% if (!workspace && (workspaces.length || !project.missing)) { %>
+        <section class="task-section">
+          <div class="task-section-head">
+            <h2 class="task-section-title">Workspaces</h2>
+            <p class="task-section-subcopy">Work on another branch at the same time, in a folder of its own.</p>
+          </div>
+          <% if (workspaces.length) { %>
+            <div class="task-list">
+              <% workspaces.forEach((item) => { %>
+                <a class="task-list-item task-list-link" href="<%= home %>/workspaces/<%= item.id %>">
+                  <div class="task-list-copy">
+                    <div class="task-list-title-row">
+                      <div class="task-list-title"><%= item.branch || "No branch checked out" %></div>
+                      <span class="task-badge task-badge-<%= status(item)[1] %>"><%= status(item)[0] %></span>
+                    </div>
+                    <p class="task-list-meta"><%= item.path %></p>
+                    <% if (item.terminals) { %><p class="task-list-status"><%= terminals(item) %></p><% } %>
+                  </div>
+                  <div class="task-list-open" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></div>
+                </a>
+              <% }) %>
+            </div>
+          <% } %>
+          <% if (!project.missing && project.git) { %>
+            <form class="task-grid" style="margin-top: 16px" data-workspace-new>
+              <label class="task-field">
+                <span class="task-label">New workspace for branch</span>
+                <input class="task-input" name="branch" list="project-branches" placeholder="An existing branch, or a new name" autocomplete="off" spellcheck="false" required>
+              </label>
+              <datalist id="project-branches"><% project.branches.forEach((name) => { %><option value="<%= name %>"></option><% }) %></datalist>
+              <div class="task-actions"><button class="task-button" type="submit">Create workspace</button></div>
+            </form>
+          <% } else if (!project.missing) { %>
+            <p class="task-detail-meta">Workspaces need a Git repository.</p>
           <% } %>
         </section>
       <% } %>
