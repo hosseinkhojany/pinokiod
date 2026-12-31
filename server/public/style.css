@@ -1567,9 +1567,17 @@ body.main-sidebar-page aside.main-sidebar .tab.selected .main-sidebar-action-ico
   background: rgba(45, 180, 92, 0.14);
   color: #247a43;
 }
+.main-sidebar .main-sidebar-status-badge[data-state="starting"] {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
 body.dark .main-sidebar .main-sidebar-status-badge {
   background: rgba(255, 255, 255, 0.08);
   color: rgba(229, 231, 235, 0.68);
+}
+body.dark .main-sidebar .main-sidebar-status-badge[data-state="starting"] {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
 }
 body.dark .main-sidebar .main-sidebar-status-badge[data-state="on"] {
   background: rgba(74, 222, 128, 0.14);

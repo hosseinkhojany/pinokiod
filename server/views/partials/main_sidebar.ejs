@@ -118,8 +118,8 @@
 
       const renderHomeServerStatus = (data) => {
         const status = data && data.status ? String(data.status) : "off";
-        const badgeState = status === "on" ? "on" : "off";
-        const label = badgeState === "on" ? "ON" : "OFF";
+        const badgeState = status === "on" ? "on" : status === "starting" ? "starting" : "off";
+        const label = badgeState === "on" ? "ON" : badgeState === "starting" ? "STARTING" : "OFF";
         homeServerBadge.textContent = label;
         homeServerBadge.hidden = false;
         homeServerBadge.dataset.state = badgeState;
@@ -133,21 +133,31 @@
         renderHomeServerStatus(detail.payload || detail);
       });
 
-      fetch("/info/home-server", { cache: "no-store" })
-        .then((response) => {
-          if (!response.ok) {
-            throw new Error(`Home Server status failed: ${response.status}`);
-          }
-          return response.json();
-        })
-        .then(renderHomeServerStatus)
-        .catch(() => {
-          homeServerBadge.hidden = true;
-          delete homeServerBadge.dataset.state;
-          delete homeServerTab.dataset.homeServerStatus;
-          homeServerTab.removeAttribute("aria-label");
-          homeServerTab.removeAttribute("title");
-        });
+      // Caddy needs a few seconds after launch: keep asking while the status is "starting".
+      let startingPolls = 0;
+      const refreshHomeServerStatus = () => {
+        fetch("/info/home-server", { cache: "no-store" })
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`Home Server status failed: ${response.status}`);
+            }
+            return response.json();
+          })
+          .then((data) => {
+            renderHomeServerStatus(data);
+            if (data && data.status === "starting" && ++startingPolls < 60) {
+              setTimeout(refreshHomeServerStatus, 3000);
+            }
+          })
+          .catch(() => {
+            homeServerBadge.hidden = true;
+            delete homeServerBadge.dataset.state;
+            delete homeServerTab.dataset.homeServerStatus;
+            homeServerTab.removeAttribute("aria-label");
+            homeServerTab.removeAttribute("title");
+          });
+      };
+      refreshHomeServerStatus();
     };
 
     initHomeServerStatusBadge();
