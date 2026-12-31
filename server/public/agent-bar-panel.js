@@ -385,13 +385,13 @@
   // running sessions is read again and the session must be on it. It is matched
   // by its exact id when that is known, else by its key.
   function whenRunning(session, then) {
-    refresh().then((read) => {
+    return refresh().then((read) => {
       const known = read && (session.kind === 'shell' || toolsReady);
       const live = known
         ? sessions.find((item) => (session.ref ? item.ref === session.ref : item.key === session.key))
         : null;
-      if (live) then(live);
-      else if (!known) toast('Could not check that this session is still running.');
+      if (live) return then(live);
+      if (!known) toast('Could not check that this session is still running.');
       else toast(inGrace(session) ? 'This session is still starting. Try again in a moment.' : 'This session has already ended.');
     });
   }
@@ -582,9 +582,25 @@
     frame.setAttribute('allow', 'fullscreen *;');
     frame.setAttribute('allowfullscreen', '');
     // a page that is not showing is styled when it is brought back (see activate)
-    frame.addEventListener('load', () => { if (win.part.frame === frame) embed(win); });
+    frame.addEventListener('load', () => {
+      // (an empty frame is loaded too, before it has an address)
+      if (frame.getAttribute('src')) delete frame.dataset.loading;
+      syncLoading(win);
+      if (win.part.frame === frame) embed(win);
+    });
     win.frames.set(key, frame);
     return frame;
+  }
+
+  // The page of a session, and "Opening…" over the window until it is there.
+  function loadPage(win, frame, url) {
+    frame.dataset.url = url;
+    frame.dataset.loading = 'true';
+    frame.src = url;
+    syncLoading(win);
+  }
+  function syncLoading(win) {
+    win.part.loading.hidden = win.part.frame.dataset.loading !== 'true';
   }
 
   // One window, for one session. It is built the first time its session is opened
@@ -612,7 +628,7 @@
     part.open = H.el('button', 'agent-bar-panel__open', 'Open app');
     part.open.type = 'button';
     part.open.addEventListener('click', goWhere);
-    part.stop = stopButton('agent-dock__stop', () => { if (win.session) stopSession(win.session); });
+    part.stop = stopButton('agent-dock__stop', () => (win.session ? stopSession(win.session) : null));
     part.more = iconButton('More', 'fa-solid fa-ellipsis', () => setMore(win, part.moreMenu.hidden));
     part.moreMenu = H.el('div', 'agent-dock__more');
     part.moreMenu.hidden = true;
@@ -660,7 +676,11 @@
     part.sessions = H.el('div', 'agent-dock__more agent-dock__sessions');
     part.sessions.hidden = true;
     part.frame = frameFor(win, key);
-    element.append(header, part.moreMenu, part.sessions, part.strip, part.frame);
+    part.loading = H.el('div', 'agent-dock__loading');
+    part.loading.setAttribute('role', 'status');
+    part.loading.append(H.faIcon('fa-solid fa-circle-notch fa-spin'), H.el('span', '', 'Opening…'));
+    part.loading.hidden = true;
+    element.append(header, part.moreMenu, part.sessions, part.strip, part.frame, part.loading);
     document.body.appendChild(element);
     // the edge to drag when docked to the side
     part.resizer = H.el('div', 'agent-dock__resizer');
@@ -859,10 +879,9 @@
     const own = win.frames.get(tab.key);
     const frameUrl = settings.launchUrl || session.url;
     if (frameUrl && (settings.launchUrl || !own.dataset.url)) {
-      own.dataset.url = frameUrl;
       // Restoring a session must leave focus on the page that just opened.
       own.toggleAttribute('data-skip-startup-focus', settings.still === true);
-      own.src = frameUrl;
+      loadPage(win, own, frameUrl);
       embedSoon(win);
     }
     syncMembers(win);
@@ -921,9 +940,8 @@
       if (win.frames.has(member.key) || !member.url) return;
       const frame = frameFor(win, member.key);
       frame.hidden = true;
-      frame.dataset.url = member.url;
       frame.setAttribute('data-skip-startup-focus', '');
-      frame.src = member.url;
+      loadPage(win, frame, member.url);
       win.part.frame.after(frame);
     });
     activate(win, win.frames.has(tab.active) ? tab.active : tab.key);
@@ -944,6 +962,7 @@
     if (!data) return;
     win.frames.forEach((item, name) => { item.hidden = name !== key; });
     win.part.frame = frame;
+    syncLoading(win);
     tab.active = key;
     const live = sessions.find((item) => item.key === key);
     win.session = Object.assign({}, data, live || {}, { startedHere: data.startedHere || 0 });
@@ -986,7 +1005,7 @@
       strip.appendChild(item);
     });
     if (canAdd) {
-      const add = iconButton('New shell in this folder', 'fa-solid fa-plus', () => addShell(win));
+      const add = iconButton('New shell in this folder', 'fa-solid fa-plus', () => working(add, () => addShell(win)));
       add.classList.add('agent-dock__strip-add');
       strip.appendChild(add);
       if (window.PinokioShellSessions) {
@@ -1001,8 +1020,8 @@
   // if it can be, with a session of its own.
   function addShell(win) {
     const tab = tabOf(win.key);
-    if (!tab) return;
-    shellUrl(Object.assign({}, tab, { shellSession: H.newSession() }), true).then((address) => {
+    if (!tab) return null;
+    return shellUrl(Object.assign({}, tab, { shellSession: H.newSession() }), true).then((address) => {
       if (!address || !addTab(win, address, 'Shell')) toast('Could not open a new shell.');
     });
   }
@@ -1029,8 +1048,7 @@
     tab.members = (tab.members || []).concat(member);
     const frame = frameFor(win, member.key);
     frame.hidden = true;
-    frame.dataset.url = address;
-    frame.src = address;
+    loadPage(win, frame, address);
     win.part.frame.after(frame);
     activate(win, member.key, true);
     embedSoon(win);
@@ -1095,6 +1113,9 @@
     };
   }
 
+  // The button shows that it is at work (busy.js) and cannot be pressed until that has ended.
+  const working = (button, action) => (window.PinokioBusy ? window.PinokioBusy(button, async () => action()) : Promise.resolve(action()));
+
   // Stop asks once more before it acts: the first click arms it, the second stops.
   function stopButton(className, run) {
     const button = H.el('button', className);
@@ -1107,7 +1128,8 @@
         // the second half of a double-click is not a confirmation
         if (Date.now() - button.armedAt < 600) return;
         disarm(button);
-        run();
+        button.lastChild.textContent = 'Stopping…';
+        working(button, run).then(() => disarm(button));
         return;
       }
       button.dataset.armed = 'true';
@@ -1130,9 +1152,8 @@
     if (!session || !session.url) return;
     whenRunning(session, () => {
       if (!wins.has(win.key)) return;
-      win.part.frame.dataset.url = session.url;
       win.part.frame.removeAttribute('data-skip-startup-focus');
-      win.part.frame.src = session.url;
+      loadPage(win, win.part.frame, session.url);
       embedSoon(win);
     });
   }
@@ -1161,11 +1182,11 @@
   // Only a session that is running right now is stopped (see whenRunning).
   // `sent` (optional) is called once the request is on its way.
   function stopSession(session, sent) {
-    whenRunning(session, (live) => {
+    return whenRunning(session, (live) => {
       const request = live.kind === 'shell'
         ? { method: 'kernel.bin.shell_kill', params: { id: live.ref } }
         : { method: 'kernel.api.stop', params: { id: live.ref } };
-      ensureSocket().then((SocketConstructor) => {
+      return ensureSocket().then((SocketConstructor) => {
         const socket = new SocketConstructor();
         const done = () => {
           try {

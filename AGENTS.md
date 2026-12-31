@@ -9,8 +9,15 @@ They hold for every page, menu and window. The owner asked for them; check them 
 1. **Titles are bold and bigger than the text below them.** Page title, then section title, then the title of a list, each a step smaller. Never a small grey label as a title.
 2. **The items of a list have a divider between them.**
 3. **Content that scrolls by itself inside a page that scrolls is closed at first**, and opens with a click (`<details>`). This holds for a file manager, a log, an editor or a long table. A list grows with "Show more" and does not scroll by itself. Menus and dialogs may scroll: they are opened with a click already.
-4. **Use the styles that are there** before you write new ones: `task-section-title`, `task-list` and `task-list-item` in `server/public/task-launcher.css`. New styles must look the same as these.
-5. **Look at the result** as a user, in a wide window and at the width of a phone (375 px): long names, no items, many items.
+4. **Everything that asks the backend shows its state.** This holds for a button, a list, a menu and a page inside a page:
+   - *at work:* a turning icon at the place of the click, at once. A button cannot be pressed a second time: `PinokioBusy(button, action)` in `server/public/busy.js` does both.
+   - *done:* the result is on the page. If it is somewhere else, such as a folder that opens on another computer, a line says so.
+   - *failed:* the reason, where the user sees it, and a way to try again. The button works again, and nothing the user typed is lost.
+   - *nothing there:* a line that says so, not an empty place. "Loading…" and "nothing there" never look the same.
+
+   Try each state: slow the server down and let the call fail.
+5. **Use the styles that are there** before you write new ones: `task-section-title`, `task-list` and `task-list-item` in `server/public/task-launcher.css`. New styles must look the same as these.
+6. **Look at the result** as a user, in a wide window and at the width of a phone (375 px): long names, no items, many items.
 
 ## Git
 

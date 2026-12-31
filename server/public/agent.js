@@ -25,6 +25,7 @@
   let status = "ready"
   let source = null
   let files = [] // attached to the next message
+  let sending = false
   let blocks = new Map() // id of an event -> its element
 
   const el = (tag, { text, ...attributes } = {}, ...children) => {
@@ -51,6 +52,8 @@
     if (event) event.preventDefault()
     try { await action(event) } catch (error) { showError(error) }
   }
+  // the same, and the button shows that it is at work
+  const work = (action) => run((event) => PinokioBusy(event.currentTarget, () => action(event)))
 
   // ---- drawing ------------------------------------------------------------------
   const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80
@@ -110,8 +113,12 @@
       }
       const what = { edit: `Change ${title}?`, execute: "Run this command?", read: `Read ${title}?`, search: `Search in ${title}?`, fetch: "Open this on the web?" }[kind] || `Use ${title}?`
       const answer = (allow) => run(async () => {
-        for (const button of card.querySelectorAll("button")) button.disabled = true
-        await call(`/sessions/${current.id}/answer`, { question: id, allow })
+        const all = [...card.querySelectorAll("button")]
+        for (const button of all) button.disabled = true
+        try { await call(`/sessions/${current.id}/answer`, { question: id, allow }) } catch (error) {
+          for (const button of all) button.disabled = false // to try again
+          throw error
+        }
         input.focus()
       })
       const card = add(el("div", { class: "agent-ask", role: "group", "aria-label": what },
@@ -129,7 +136,10 @@
     options({ options }) {
       $("[data-options]").replaceChildren(...options.filter((option) => option.values.length > 1 || option.category === "model").map((option) => el("select", {
         "aria-label": option.name, title: option.name,
-        onchange: run((event) => call(`/sessions/${current.id}/option`, { id: option.id, value: event.target.value })),
+        onchange: work(({ target }) => call(`/sessions/${current.id}/option`, { id: option.id, value: target.value }).catch((error) => {
+          target.value = option.value
+          throw error
+        })),
       }, ...option.values.map((item) => el("option", { value: item.value, selected: item.value === option.value, text: item.name })))))
     },
     status({ status: now }) {
@@ -174,9 +184,9 @@
   }
   const drawSessions = () => {
     $("[data-sessions]").replaceChildren(...(state.sessions.length ? state.sessions.map((session) => el("li", { class: "agent-session", "data-current": !!current && session.id === current.id },
-      el("button", { type: "button", "aria-current": current && session.id === current.id ? "true" : false, onclick: run(() => openSession(session.id)) },
+      el("button", { type: "button", "aria-current": current && session.id === current.id ? "true" : false, onclick: work(() => openSession(session.id)) },
         el("b", { text: session.title }), el("small", { "data-busy": session.status !== "ready", text: session.status === "ready" ? ago(session.last_used_at) : STATUS[session.status] })),
-      el("button", { class: "agent-icon", type: "button", "aria-label": `Delete ${session.title}`, title: "Delete", onclick: run(() => removeSession(session)) }, icon("fa-trash")))) : [el("li", { class: "agent-empty", text: "None yet. Your conversations stay here." })]))
+      el("button", { class: "agent-icon", type: "button", "aria-label": `Delete ${session.title}`, title: "Delete", onclick: run((event) => removeSession(session, event.currentTarget)) }, icon("fa-trash")))) : [el("li", { class: "agent-empty", text: "None yet. Your conversations stay here." })]))
     const mine = current && state.sessions.find((session) => session.id === current.id)
     $("[data-title]").textContent = mine ? mine.title : "New session"
   }
@@ -227,13 +237,13 @@
     // so that the models can be chosen; a project that has to be trusted first asks with the first message
     call(`/sessions/${session.id}/start`, {}).catch((error) => { if (!error.trust) showError(error) })
   }
-  const removeSession = async (session) => {
+  const removeSession = async (session, button) => {
     const { isConfirmed } = await Swal.fire({
       title: "Delete this session?", text: `The conversation "${session.title}" is deleted. Files that the agent changed stay as they are.`,
       showCancelButton: true, confirmButtonText: "Delete", focusCancel: true, reverseButtons: true, buttonsStyling: false, customClass: { confirmButton: "task-button danger", cancelButton: "task-button" },
     })
     if (!isConfirmed) return
-    await call(`/sessions/${session.id}/delete`, {})
+    await PinokioBusy(button, () => call(`/sessions/${session.id}/delete`, {}))
     await refresh()
     if (current && current.id === session.id) await start()
   }
@@ -265,7 +275,7 @@
       return show(el("h2", { text: "Set up the AI Agent" }),
         el("p", { text: "It uses jcode, an open-source coding agent. Pinokio downloads it from GitHub (58 MB) and keeps it apart from other programs. It does not send usage statistics." }),
         ...(now.installError ? [problem(now.installError)] : []),
-        el("div", { class: "agent-actions" }, el("button", { class: "task-button primary", type: "button", onclick: run(async () => { await call("/setup/install", {}); await setup() }) }, "Install jcode")))
+        el("div", { class: "agent-actions" }, el("button", { class: "task-button primary", type: "button", onclick: run(async (event) => { await PinokioBusy(event.currentTarget, () => call("/setup/install", {})); await setup() }) }, "Install jcode")))
     }
     if (now.signIn) {
       show(el("h2", { text: "Enter this code" }), el("code", { class: "agent-signin-code", text: now.signIn.code }),
@@ -273,7 +283,7 @@
         ...(now.signIn.error ? [problem(now.signIn.error)] : []),
         el("div", { class: "agent-actions" },
           el("a", { class: "task-button primary", href: /^https:\/\//.test(now.signIn.url) ? now.signIn.url : "#", target: "_blank", rel: "noopener noreferrer", text: "Open the page" }),
-          el("button", { class: "task-button", type: "button", onclick: run(async () => { await call("/setup/cancel", {}); await setup() }) }, "Cancel")))
+          el("button", { class: "task-button", type: "button", onclick: run(async (event) => { await PinokioBusy(event.currentTarget, () => call("/setup/cancel", {})); await setup() }) }, "Cancel")))
       if (now.signIn.error) return
       while (!panel.hidden) {
         await wait(2000)
@@ -356,7 +366,7 @@
     input.style.height = "auto"
     input.style.height = `${input.scrollHeight}px`
     const uploading = files.some((file) => !file.id)
-    $("[data-send]").disabled = !current || status !== "ready" || uploading || (!input.value.trim() && !files.length)
+    $("[data-send]").disabled = !current || status !== "ready" || uploading || sending || (!input.value.trim() && !files.length)
   }
   const setFiles = (list) => {
     files = list
@@ -387,17 +397,20 @@
     setFiles([])
     const start = $("[data-welcome]")
     if (start) start.remove()
+    sending = true
     try {
-      await message().catch(async (error) => {
+      await PinokioBusy($("[data-send]"), () => message().catch(async (error) => {
         if (!error.trust || !await askTrust(error.trust)) throw error
         await call(`/sessions/${current.id}/trust`, { hash: error.trust.hash })
         await message()
-      })
+      }))
     } catch (error) { // nothing the user wrote is lost
       if (!input.value) input.value = text
       setFiles([...attached, ...files])
       if (!error.trust) showError(error)
     }
+    sending = false
+    update()
   }
   const stop = run(async () => {
     if (["working", "waiting"].includes(status)) await call(`/sessions/${current.id}/stop`, {})
@@ -436,15 +449,16 @@
   })
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !document.querySelector(".swal2-container")) { closeDrawers(); stop() } })
   $("[data-stop]").addEventListener("click", stop)
-  $("[data-new]").addEventListener("click", run(() => (state && state.setup.provider ? newSession() : setup())))
-  $("[data-provider]").addEventListener("click", run(async () => {
+  // setup() goes on until somebody has signed in: nothing waits for that
+  $("[data-new]").addEventListener("click", work(() => (state && state.setup.provider ? newSession() : void run(setup)())))
+  $("[data-provider]").addEventListener("click", work(async () => {
     closeDrawers()
     const { setup: now } = await refresh()
     if (now.provider && !now.signIn) chooseModel(now)
   }))
   $("[data-attach]").addEventListener("click", () => $("[data-file-input]").click())
   $("[data-file-input]").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = "" })
-  $("[data-mode]").addEventListener("change", run(async (event) => {
+  $("[data-mode]").addEventListener("change", work(async (event) => {
     const mode = event.target.value
     try {
       await call(`/sessions/${current.id}/option`, { mode })

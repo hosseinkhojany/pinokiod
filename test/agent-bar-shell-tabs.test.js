@@ -54,7 +54,7 @@ async function page(t, tabs, running) {
       projectShell: { items: [{ href: '/shell/demo_bash?path=%2Fhome%2Fapi%2Fdemo&session=one', title: 'Bash' }] },
     }) }
   }
-  for (const name of ['agent-bar.js', 'shell-sessions.js', 'agent-bar-panel.js']) window.eval(script(name))
+  for (const name of ['agent-bar.js', 'busy.js', 'shell-sessions.js', 'agent-bar-panel.js']) window.eval(script(name))
   await window.PinokioAgentBar.ready
   const { document } = window
   const view = {
@@ -189,4 +189,14 @@ test('Stop takes away the tab of that shell only, also when it is the first', { 
   await stop()
   await until(() => frames().length === 1)
   assert.deepEqual([stopped, frames()], [['three', 'one'], [pageOf('two')]])
+})
+
+test('a window says that it is opening until the page of its session is there', { timeout: 5000 }, async (t) => {
+  const p = await page(t, [], [inProject('one')])
+  await until(() => p.document.querySelector('.agent-bar__running-count')?.textContent === '1')
+  p.window.PinokioAgentBar.openShell({ href: pageOf('one'), label: 'Shell' }, PROJECT)
+  const loading = p.document.querySelector('.agent-dock__loading')
+  assert.equal(loading.hidden, false)
+  await until(() => loading.hidden)
+  assert.equal(loading.hidden, true)
 })

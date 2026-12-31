@@ -159,6 +159,19 @@ html.agent-bar-panel-still body.main-sidebar-page > main {
   background: var(--abp-surface);
 }
 
+/* over the page of a session until it is there; the header stays free */
+.agent-dock__loading {
+  position: absolute;
+  inset: 80px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--abp-muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+
 /* the shells of a window, as tabs along its top */
 .agent-dock__strip {
   flex: none;

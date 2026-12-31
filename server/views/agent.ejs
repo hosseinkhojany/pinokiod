@@ -23,7 +23,7 @@
       <a class="agent-back" href="/projects/<%= project.id %><%= workspace ? `/workspaces/${workspace.id}` : "" %>"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i> <span><%= project.name %></span></a>
       <button class="task-button" type="button" data-new><i class="fa-solid fa-plus" aria-hidden="true"></i> New session</button>
       <h2 class="agent-heading">Sessions</h2>
-      <ul data-sessions></ul>
+      <ul data-sessions><li class="agent-empty">Loading…</li></ul>
       <button class="agent-provider" type="button" data-provider><i class="fa-solid fa-gear" aria-hidden="true"></i> Model provider</button>
     </aside>
 
@@ -69,6 +69,6 @@
     </aside>
   </main>
   <%- include('partials/app_common_scripts') %>
-  <% if (!missing) { %><script src="/agent.js"></script><% } %>
+  <% if (!missing) { %><script src="/busy.js"></script><script src="/agent.js"></script><% } %>
 </body>
 </html>

@@ -63,7 +63,10 @@
           <%# closed at first: it scrolls by itself, inside a page that scrolls. "lazy" loads it when it is opened %>
           <details class="task-section project-files-section">
             <summary class="task-section-title">Files</summary>
-            <iframe class="project-files" title="Files" loading="lazy" src="<%= home %>/workspaces/<%= place.id %>/files"></iframe>
+            <div class="project-files-box">
+              <iframe class="project-files" title="Files" loading="lazy" src="<%= home %>/workspaces/<%= place.id %>/files"></iframe>
+              <p class="project-files-loading" role="status" data-project-files-loading><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> Loading files…</p>
+            </div>
           </details>
         <% } else { %>
         <section class="task-section">
@@ -86,7 +89,9 @@
             <button class="task-button" type="button" data-project-reveal>
               <i class="fa-solid fa-folder-open" aria-hidden="true"></i> File explorer
             </button>
+            <span class="task-detail-meta" role="status" data-project-editors><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> Looking for editors…</span>
           </div>
+          <p class="task-detail-meta" role="status" data-project-done hidden></p>
         </section>
         <% } %>
         <section class="task-section">
@@ -113,6 +118,7 @@
   </main>
   <% if (person) { %>
   <script src="/sweetalert2.js"></script>
+  <script src="/busy.js"></script>
   <% } else { %>
   <%- include('partials/app_common_scripts') %>
   <script src="/home-shell.js"></script>

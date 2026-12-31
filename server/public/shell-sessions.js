@@ -61,9 +61,12 @@
   // Gives back { read }, which looks again.
   function list(target, { folder, current = '', first = 10, pick, changed = () => {} }) {
     const root = clean(folder);
-    let shells = [];
-    let earlier = null; // not known yet
-    let failed = false;
+    // null: not known yet
+    let shells = null;
+    let earlier = null;
+    let shellsFailed = false;
+    let earlierFailed = false;
+    let loading = false; // earlier sessions, after a click
     let more = false;
     let limit = first;
 
@@ -97,12 +100,38 @@
       return node;
     };
 
+    const waiting = (text) => {
+      const node = line('sessions-empty', ` ${text}`);
+      node.setAttribute('role', 'status');
+      const icon = document.createElement('i');
+      icon.className = 'fa-solid fa-circle-notch fa-spin';
+      icon.setAttribute('aria-hidden', 'true');
+      node.prepend(icon);
+      return node;
+    };
+    const failure = (text) => {
+      const node = line('sessions-empty', text);
+      node.setAttribute('role', 'alert');
+      return node;
+    };
+    // Its place is taken by a turning icon until the answer is there
+    const asker = (text, action) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'sessions-more';
+      button.textContent = text;
+      button.addEventListener('click', action);
+      return button;
+    };
+
     function draw() {
       const names = new Map((earlier || []).map((item) => [item.uri, item.name]));
-      const running = new Set(shells.map((shell) => agentOf(shell.id)));
+      const running = new Set((shells || []).map((shell) => agentOf(shell.id)));
       const nodes = [line('sessions-title', 'Running', 'h3')];
-      if (!shells.length) nodes.push(line('sessions-empty', 'No terminal is running.'));
-      shells.forEach((shell) => {
+      if (shellsFailed) nodes.push(failure("Couldn't read what is running."), asker('Try again', () => { shellsFailed = false; readRunning(); draw(); }));
+      else if (!shells) nodes.push(waiting('Loading…'));
+      else if (!shells.length) nodes.push(line('sessions-empty', 'No terminal is running.'));
+      (shells || []).forEach((shell) => {
         const here = shell.id === current;
         const title = names.get(agentOf(shell.id)) || titleOf(shell);
         nodes.push(row({
@@ -113,26 +142,21 @@
       });
       nodes.push(line('sessions-title', 'Previous', 'h3'));
       const past = (earlier || []).filter((item) => !running.has(item.uri));
-      if (failed) nodes.push(line('sessions-empty', "Couldn't read the previous sessions."));
-      else if (!earlier) nodes.push(line('sessions-empty', 'Loading…'));
-      else if (!past.length) nodes.push(line('sessions-empty', 'No previous sessions of a coding agent.'));
+      if (!earlier && !earlierFailed) nodes.push(waiting('Loading…'));
+      else if (earlier && !past.length) nodes.push(line('sessions-empty', 'No previous sessions of a coding agent.'));
       past.forEach((item) => nodes.push(row({
         href: item.url, title: item.name, last: item.summary,
         meta: [item.provider_label, timeAgo(item.timestamp)],
         picked: { href: item.url, label: item.provider_label, said: item.name, running: false },
       })));
-      if (more) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'sessions-more';
-        button.textContent = 'Show more';
-        button.addEventListener('click', () => {
-          button.disabled = true;
-          limit += 20;
-          readEarlier();
-        });
-        nodes.push(button);
-      }
+      const again = () => {
+        loading = true;
+        draw();
+        readEarlier();
+      };
+      if (loading) nodes.push(waiting(earlier ? 'Loading more…' : 'Loading…'));
+      else if (earlierFailed) nodes.push(failure("Couldn't read the previous sessions."), asker('Try again', again));
+      else if (more) nodes.push(asker('Show more', () => { limit += 20; again(); }));
       target.replaceChildren(...nodes);
     }
 
@@ -140,12 +164,15 @@
       const query = new URLSearchParams({ mode: 'terminals', fetch: '1', limit, workspace: folder });
       return get(`/home?${query}`)
         .then((answer) => {
-          failed = false;
+          earlierFailed = false;
           earlier = (Array.isArray(answer.items) ? answer.items : []).filter((item) => item && item.resume_capable && item.url);
           more = Boolean(answer.pagination && answer.pagination.hasMore);
         })
-        .catch(() => { failed = !earlier; })
-        .then(draw);
+        .catch(() => { earlierFailed = true; })
+        .then(() => {
+          loading = false;
+          draw();
+        });
     }
 
     function readRunning() {
@@ -155,12 +182,18 @@
             .filter((shell) => shell && !shell.done && typeof shell.id === 'string' && shell.id.startsWith('shell/'))
             .filter((shell) => root && `${clean(shell.path)}/`.startsWith(`${root}/`))
             .sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0));
+          shellsFailed = false;
           draw();
           changed(shells.length);
         })
-        .catch(() => {});
+        .catch(() => {
+          // what was read before is still the best there is
+          shellsFailed = !shells;
+          draw();
+        });
     }
 
+    draw();
     return { read: () => Promise.all([readRunning(), readEarlier()]), readRunning };
   }
 

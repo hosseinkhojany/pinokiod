@@ -7,6 +7,8 @@
   const showError = (message) => {
     errorBox.textContent = message || ""
     errorBox.hidden = !message
+    // it can be far from the button
+    if (message && errorBox.scrollIntoView) errorBox.scrollIntoView({ block: "nearest" })
   }
   const call = async (url, body) => {
     const response = await fetch(url, body && {
@@ -68,8 +70,10 @@
       showError("")
       setBusy(true)
       try {
-        const { project } = await call("/projects/open", { path: field("path").value })
-        location.href = `/projects/${project.id}`
+        await PinokioBusy($("[type=submit]", forms.open), async () => {
+          const { project } = await call("/projects/open", { path: field("path").value })
+          location.href = `/projects/${project.id}`
+        }, { leaves: true })
       } catch (error) {
         setBusy(false)
         showError(error.message)
@@ -91,30 +95,27 @@
       setBusy(true)
       progress.textContent = "Starting…"
       try {
-        job = (await call("/projects/clone", { url: field("url").value, parent: field("parent").value, name: field("name").value })).job
-        cancel.classList.remove("task-hidden")
-        let state
-        do {
-          await new Promise((resolve) => setTimeout(resolve, 500))
-          state = await call(`/projects/clone/${job}`)
-          progress.textContent = state.progress || "Connecting…"
-        } while (state.status === "running")
-        if (state.status !== "done") throw new Error(state.error)
-        location.href = `/projects/${state.project.id}`
+        await PinokioBusy($("[type=submit]", forms.clone), async () => {
+          job = (await call("/projects/clone", { url: field("url").value, parent: field("parent").value, name: field("name").value })).job
+          cancel.classList.remove("task-hidden")
+          let state
+          do {
+            await new Promise((resolve) => setTimeout(resolve, 500))
+            state = await call(`/projects/clone/${job}`)
+            progress.textContent = state.progress || "Connecting…"
+          } while (state.status === "running")
+          if (state.status !== "done") throw new Error(state.error)
+          location.href = `/projects/${state.project.id}`
+        }, { leaves: true })
       } catch (error) {
         setBusy(false)
         showError(error.message)
       }
       job = null
       cancel.classList.add("task-hidden")
-      cancel.disabled = false
     })
     cancel.addEventListener("click", () => {
-      cancel.disabled = true
-      call(`/projects/clone/${job}/cancel`, {}).catch((error) => {
-        cancel.disabled = false
-        showError(error.message)
-      })
+      PinokioBusy(cancel, () => call(`/projects/clone/${job}/cancel`, {})).catch((error) => showError(error.message))
     })
 
     // The folders and files of the computer Pinokio runs on. A click on a folder goes into it and
@@ -141,9 +142,25 @@
         node.textContent = text
         return node
       }
+      // in place of the list
+      const state = (text, loading) => {
+        const node = document.createElement("div")
+        node.className = "project-folders-path"
+        node.setAttribute("role", "status")
+        if (loading) {
+          const image = document.createElement("i")
+          image.className = "fa-solid fa-circle-notch fa-spin"
+          image.setAttribute("aria-hidden", "true")
+          node.append(image, " ")
+        }
+        node.append(text)
+        return node
+      }
       const show = async (folder, picked) => {
         const turn = latest += 1
         showError("")
+        box.setAttribute("aria-busy", "true")
+        if (!box.querySelector("button")) box.replaceChildren(state("Loading…", true))
         try {
           const { path, parent, items, more } = await call(`/projects/folders?path=${encodeURIComponent(folder)}`)
           if (turn !== latest) return
@@ -161,8 +178,11 @@
           box.replaceChildren(here, list)
           if (hadFocus) (list.querySelector("button") || field(name)).focus()
         } catch (error) {
-          if (turn === latest) showError(error.message)
+          if (turn !== latest) return
+          if (!box.querySelector("button")) box.replaceChildren(state("This folder could not be read."))
+          showError(error.message)
         }
+        box.removeAttribute("aria-busy")
       }
       field(name).addEventListener("change", () => { if (!box.hidden && field(name).value.trim()) show(field(name).value) })
       return { box, show }
@@ -198,27 +218,29 @@
     customClass: { confirmButton: "task-button danger", cancelButton: "task-button" },
   })).isConfirmed
 
-  on("[data-project-remove]", "click", async () => {
+  on("[data-project-remove]", "click", async (event) => {
+    const button = event.currentTarget
     if (!await ask("Remove from list?", `${name} leaves this list. Its folder and files stay where they are.`, "Remove")) return
-    call(`${api}/remove`, {}).then(() => { location.href = "/projects" }, (error) => showError(error.message))
+    showError("")
+    PinokioBusy(button, async () => {
+      await call(`${api}/remove`, {})
+      location.href = "/projects"
+    }, { leaves: true }).catch((error) => showError(error.message))
   })
   on("[data-workspace-delete]", "click", async (event) => {
     const button = event.currentTarget
     if (!await ask("Delete this workspace?", `This stops everything in it and deletes ${folder} with all files, also those that Git ignores, such as .env. The branch and its commits stay in the project.`, "Delete")) return
     showError("")
-    button.disabled = true
-    try {
+    PinokioBusy(button, async () => {
       await call(`${api}/delete`, {}).catch(async (error) => {
         if (!error.changes) throw error
         if (await ask("Delete work that is not committed?", error.changes.join("\n"), "Delete anyway")) return call(`${api}/delete`, { force: true })
         throw new Error("")
       })
       location.href = api.replace(/\/workspaces\/.*/, "")
-    } catch (error) {
-      showError(error.message)
-      button.disabled = false
-    }
+    }, { leaves: true }).catch((error) => showError(error.message))
   })
+  on("iframe.project-files", "load", () => { $("[data-project-files-loading]").hidden = true })
 
   // The terminals of this folder and earlier sessions in it (shell-sessions.js). A pick opens in the
   // docked window, or on a phone on its own page.
@@ -236,9 +258,16 @@
 
   const tools = $("[data-project-tools]")
   if (!tools) return
-  $("[data-project-reveal]").addEventListener("click", () => {
+  on("[data-project-reveal]", "click", (event) => {
+    const done = $("[data-project-done]")
     showError("")
-    call(`${api}/reveal`, {}).catch((error) => showError(error.message))
+    done.hidden = true
+    PinokioBusy(event.currentTarget, async () => {
+      await call(`${api}/reveal`, {})
+      // nothing is to be seen here when this browser is on another computer
+      done.textContent = "The folder is open on the computer that runs Pinokio."
+      done.hidden = false
+    }).catch((error) => showError(error.message))
   })
   // One button for each desktop plugin (VS Code, Cursor, ...), opened the way the bar at the top opens it
   fetch("/api/plugin/menu").then((response) => response.json()).then(({ menu }) => {
@@ -256,5 +285,5 @@
       })
       tools.appendChild(button)
     }
-  }).catch(() => showError("The list of editors could not be read."))
+  }).catch(() => showError("The list of editors could not be read.")).then(() => $("[data-project-editors]").remove())
 })()

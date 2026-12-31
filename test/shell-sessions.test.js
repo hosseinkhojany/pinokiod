@@ -27,7 +27,7 @@ async function page(t, shells, earlier = { items: [] }) {
   const asked = []
   dom.window.fetch = async (url) => {
     asked.push(url)
-    const answer = url === '/info/shells' ? shells : earlier
+    const answer = url === '/info/shells' ? shells : typeof earlier === 'function' ? earlier() : earlier
     return { ok: !!answer, json: async () => answer }
   }
   dom.window.eval(script)
@@ -90,7 +90,26 @@ test('says so when nothing is there, and when it cannot be read', async (t) => {
   assert.match(none.text(), /No terminal is running\./)
   const failed = await page(t, [], null)
   failed.doc.getElementById('sessions-btn').click()
-  assert.ok(await until(() => /Couldn't read/.test(failed.text())))
+  assert.match(failed.text(), /Loading…/)
+  assert.ok(await until(() => /Couldn't read the previous sessions\.Try again/.test(failed.text())))
+})
+
+test('Show more shows that it is loading, and offers another try after an error', async (t) => {
+  let more = { items: [earlier('a')], pagination: { hasMore: true } }
+  const { doc, rows, text } = await page(t, [], () => more)
+  const press = () => doc.querySelector('.sessions-more').click()
+  doc.getElementById('sessions-btn').click()
+  await until(() => rows().length === 1)
+  more = null
+  press()
+  assert.match(text(), /Session a.*Loading more…$/)
+  assert.equal(doc.querySelector('.sessions-more'), null)
+  await until(() => /Try again/.test(text()))
+  assert.equal(rows().length, 1, 'what was there stays')
+  more = { items: [earlier('a'), earlier('b')] }
+  press()
+  await until(() => rows().length === 2)
+  assert.doesNotMatch(text(), /Try again|Couldn't|Loading/)
 })
 
 test('stays hidden for somebody who may not read what runs', async (t) => {

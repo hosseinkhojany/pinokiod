@@ -30,13 +30,18 @@ async function run(t, html, { url = 'http://localhost:42000/projects', answer = 
     const sent = options && options.body ? JSON.parse(options.body) : undefined
     calls.push([to, sent])
     const payload = await answer(to, sent)
-    return { ok: payload.ok !== false, status: 200, json: async () => payload }
+    const json = async () => {
+      await new Promise(setImmediate)
+      if (!window.document) await new Promise(() => {}) // the test is over: a closed page gets no answers
+      return payload
+    }
+    return { ok: payload.ok !== false, status: 200, json }
   }
   window.Swal = { fire: async () => ({ isConfirmed: confirm }) }
   // jsdom cannot leave a page: where the script goes is written down instead
   const script = read('public/projects.js').replace(/location\.href = /g, 'window.went = ')
   Object.defineProperty(window, 'went', { set: (value) => went.push(value) })
-  for (const name of before) window.eval(read(`public/${name}`))
+  for (const name of ['busy.js', ...before]) window.eval(read(`public/${name}`))
   window.eval(script)
   const $ = (selector) => window.document.querySelector(selector)
   const until = async (check) => {
@@ -251,6 +256,43 @@ test('the files are closed until somebody opens them', async () => {
   const files = document.querySelector('iframe.project-files')
   assert.equal(files.closest('details').open, false)
   assert.equal(files.getAttribute('loading'), 'lazy')
+})
+
+test('a button shows that the backend is at work, what came of it, and can be pressed again', async (t) => {
+  let answer
+  const page = await run(t, await project(), { answer: (to) => (to.endsWith('/reveal') ? new Promise((resolve) => { answer = resolve }) : { menu: [] }) })
+  const button = page.$('[data-project-reveal]')
+  const [done, error] = [page.$('[data-project-done]'), page.$('[data-project-error]')]
+  const look = () => [button.disabled, button.getAttribute('aria-busy'), button.querySelector('i').className.includes('fa-spin'), done.hidden, error.hidden]
+  const idle = [false, null, false]
+  assert.match(page.$('[data-project-editors]').textContent, /Looking for editors/)
+  await page.until(() => !page.$('[data-project-editors]'))
+  button.click()
+  button.click()
+  assert.deepEqual(look(), [true, 'true', true, true, true])
+  assert.equal(page.calls.filter(([to]) => to.endsWith('/reveal')).length, 1, 'a second press asks for nothing')
+  answer({ ok: true })
+  await page.until(() => !button.disabled)
+  assert.deepEqual(look(), [...idle, false, true])
+  button.click()
+  answer({ ok: false, error: 'No such folder' })
+  await page.until(() => !button.disabled)
+  assert.deepEqual([...look(), error.textContent], [...idle, true, false, 'No such folder'])
+})
+
+test('Remove stays at work until the list opens, and is free again after an error', async (t) => {
+  let ok = false
+  const page = await run(t, await project({ missing: true }), { answer: () => ({ ok, error: 'busy' }) })
+  const button = page.$('[data-project-remove]')
+  button.click()
+  await page.until(() => !page.$('[data-project-error]').hidden)
+  assert.equal(button.disabled, false)
+  ok = true
+  button.click()
+  await page.until(() => page.went.length)
+  assert.deepEqual([button.disabled, button.textContent.trim()], [true, 'Remove from list'])
+  page.window.dispatchEvent(new page.window.Event('pageshow')) // Back in the browser
+  assert.deepEqual([button.disabled, button.querySelector('i')], [false, null])
 })
 
 test('Remove asks first', async (t) => {

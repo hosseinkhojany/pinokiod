@@ -3460,4 +3460,10 @@ body.dark.main-sidebar-page.connect-page.task-launcher-page::before {
 /* above the titles of the lists in a section */
 [data-project-api] .task-section-title { font-size: 18px; }
 .project-files-section > summary { cursor: pointer; }
-.project-files { display: block; width: 100%; margin-top: 12px; height: 70vh; min-height: 420px; border: 1px solid var(--task-border); border-radius: 12px; }
+.project-files-box { position: relative; margin-top: 12px; }
+.project-files-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; color: var(--task-muted); }
+.project-files-loading[hidden] { display: none; }
+.project-files { display: block; width: 100%; height: 70vh; min-height: 420px; border: 1px solid var(--task-border); border-radius: 12px; }
+
+/* the backend works for it (busy.js) */
+.task-launcher-page [aria-busy="true"] { cursor: progress; }

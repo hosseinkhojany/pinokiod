@@ -426,6 +426,22 @@ body.dark .files-app__tab--stale .files-app__tab-label::after {
   text-align: center;
 }
 
+/* its content is on the way */
+.files-app__tree-item[data-loading='true'] > .files-app__tree-row::after {
+  content: '';
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.6;
+  animation: files-app-turn 0.8s linear infinite;
+}
+@keyframes files-app-turn {
+  to { transform: rotate(360deg); }
+}
+
 .files-app__tree-action {
   display: inline-flex;
   align-items: center;
