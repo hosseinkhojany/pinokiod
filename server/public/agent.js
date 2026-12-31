@@ -289,29 +289,41 @@
     if (known) await openSession(known.id)
     else await newSession()
   }
+  // Anthropic allows a Claude plan in its own Claude Code only, also when Pinokio opens it. jcode could
+  // sign in with one by passing itself off as Claude Code, which can cost the user the account.
+  const CLAUDE = { id: "claude-code", name: "Claude subscription (Pro, Max)", how: "claude" }
+  const openClaude = () => {
+    const { folder } = $("[data-folder]").dataset
+    const href = `/pinokio/run/plugin/claude/pinokio.js?${new URLSearchParams({ cwd: folder })}`
+    const bar = window.PinokioAgentBar
+    if (!(bar && bar.openShell && bar.openShell({ href, label: "Claude Code" }, folder))) location.href = href
+  }
   const chooseModel = (now) => {
-    const provider = el("select", { name: "provider" }, ...now.providers.map((item) => el("option", { value: item.id, text: item.name })))
+    const providers = [now.providers[0], CLAUDE, ...now.providers.slice(1)]
+    const provider = el("select", { name: "provider" }, ...providers.map((item) => el("option", { value: item.id, text: item.name })))
     const address = el("label", {}, "Address of the server", el("input", { name: "address", value: "http://localhost:1234/v1", spellcheck: "false" }))
     const key = el("label", {}, el("span"), el("input", { name: "key", type: "password", autocomplete: "off" }))
     const about = el("p")
     const place = el("div")
     const submit = el("button", { class: "task-button primary", type: "submit" })
     const change = () => {
-      const { how } = now.providers.find((item) => item.id === provider.value)
+      const { how } = providers.find((item) => item.id === provider.value)
       address.hidden = how !== "server"
-      key.hidden = how === "code"
+      key.hidden = how === "code" || how === "claude"
       $("span", key).textContent = how === "server" ? "API key, if it needs one" : "API key"
       about.textContent = {
+        claude: "Anthropic allows a Claude plan only in its own program, Claude Code, not in jcode. This opens Claude Code for this project in a terminal of Pinokio. Sign in there with your plan. For Claude in this page, choose Anthropic API, which bills what you use.",
         code: "Uses your ChatGPT subscription. You get a code to enter on OpenAI's page.",
         server: "Free and on your own computer. Start the server with a model that can use tools. LM Studio has port 1234, Ollama 11434.",
         key: "The provider bills what the agent uses to the owner of this key. The key stays on this computer.",
       }[how]
-      submit.textContent = how === "code" ? "Get a code" : "Connect"
+      submit.textContent = { code: "Get a code", claude: "Open Claude Code" }[how] || "Connect"
     }
     provider.addEventListener("change", change)
     show(el("h2", { text: "Choose a model" }), el("form", {
       async onsubmit(event) {
         event.preventDefault()
+        if (provider.value === CLAUDE.id) return openClaude()
         const label = submit.textContent
         submit.disabled = true
         submit.textContent = "Connecting…"

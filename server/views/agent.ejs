@@ -18,7 +18,7 @@
 <%# server/public/agent.js does the rest. In the address, the id of the project itself stands for its own folder. %>
 <body class="<%= theme %> task-launcher-page agent-page" data-agent="<%= agent %>">
   <%- include('partials/app_navheader', { agent }) %>
-  <main class="agent" data-agent-api="/projects/<%= project.id %>/workspaces/<%= workspace ? workspace.id : project.id %>/agent">
+  <main class="agent" data-agent-api="/projects/<%= project.id %>/workspaces/<%= workspace ? workspace.id : project.id %>/agent" data-folder="<%= folder %>">
     <aside class="agent-sessions" id="agent-sessions" aria-label="Sessions">
       <a class="agent-back" href="/projects/<%= project.id %><%= workspace ? `/workspaces/${workspace.id}` : "" %>"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i> <span><%= project.name %></span></a>
       <button class="task-button" type="button" data-new><i class="fa-solid fa-plus" aria-hidden="true"></i> New session</button>
