@@ -26,6 +26,7 @@ const crypto = require('crypto')
 const system = require('systeminformation')
 const serveIndex = require('./serveIndex')
 const registerFileRoutes = require('./routes/files')
+const registerAgentRoutes = require('./routes/agents')
 const registerAppRoutes = require('./routes/apps')
 const registerConnectRoutes = require('./routes/connect')
 const registerGithubAuthRoutes = require('./routes/github_auth')
@@ -12660,6 +12661,11 @@ class Server {
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
     })
     registerProjectRoutes(this.app, {
+      kernel: this.kernel,
+      audit: (req, what) => this.access.audit(req, what),
+      getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
+    })
+    registerAgentRoutes(this.app, {
       kernel: this.kernel,
       audit: (req, what) => this.access.audit(req, what),
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })

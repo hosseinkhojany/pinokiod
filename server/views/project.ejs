@@ -78,6 +78,7 @@
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Open in</h2></div>
           <div class="task-actions" data-project-tools>
+            <a class="task-button primary" href="<%= home %>/workspaces/<%= workspace ? workspace.id : project.id %>/agent"><i class="fa-solid fa-robot" aria-hidden="true"></i> AI Agent</a>
             <button class="task-button home-shell-button" type="button" data-shell-folder="<%= project.path %>" data-shell-name="<%= project.name %><%= workspace ? ` ${workspace.branch}` : "" %>" aria-haspopup="menu" aria-expanded="false">
               <i class="fa-solid fa-terminal" aria-hidden="true"></i> Terminal
             </button>
