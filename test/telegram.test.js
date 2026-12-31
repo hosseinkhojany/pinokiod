@@ -136,7 +136,19 @@ function sessions(t) {
     all.kernel.shell.shells = all.kernel.shell.shells.filter((item) => item.id !== id)
   }
   const starts = []
+  const past = []
+  const inside = new Map()
+  const resumed = []
   const terminals = {
+    previous: async () => past,
+    agents: async () => new Map(inside),
+    resume: async (item) => {
+      resumed.push(item.uri)
+      const [provider, session] = item.uri.split(':')
+      const id = `shell/terminals-${provider}-${session}?session=${session}`
+      all.kernel.shell.shells.push({ ...shell, id, source_message: `npx claude --resume "${session}"`, lastUserInputAt: 0 })
+      return id
+    },
     providers: () => [{ key: 'claude', label: 'Claude' }, { key: 'codex', label: 'Codex' }],
     start: async ({ project, provider }) => {
       starts.push([project.id, provider])
@@ -147,7 +159,7 @@ function sessions(t) {
   }
   const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, created, starts, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, resumed, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -286,13 +298,13 @@ test('/new starts a coding agent in a terminal of a project and watches it, or a
   await settle()
   assert.deepEqual(starts, [['p1', 'claude']])
   const edits = calls.filter((call) => call.method === 'editMessageText').map((call) => call.body.text)
-  assert.deepEqual(edits.slice(-2), ['⏳ Starting Claude in <b>shop</b>…', '▶ Claude in <b>shop</b> started as <b>[1]</b>. Write <code>1: text</code> to type to it, or reply to its screen below.'])
+  assert.deepEqual(edits.slice(-2), ['⏳ Starting Claude in <b>shop</b>…', '▶ Claude in <b>shop</b> started as <b>[1]</b>.'])
   assert.match(sent().at(-1).body.text, /^👁 <b>\[1\] npx -y @anthropic-ai\/claude-code@latest · shop<\/b>/)
 
   await bot.handle(presses('n:s:agent:p1'))
   assert.deepEqual(created, [{ id: 'p1', project_id: 'p1', path: 'C:/shop' }])
   const watching = sent().at(-1)
-  assert.match(watching.body.text, /^👁 Watching <b>\[2\] AI Agent · shop<\/b>\. It waits for its first request\. Write <code>2: text<\/code>/)
+  assert.match(watching.body.text, /^👁 <b>\[2\] AI Agent · shop<\/b> is active: what you write here goes to it\. It waits for its first request\./)
   await bot.handle(says(OWNER, 'add a login page', { reply_to_message: { message_id: watching.result.message_id } }))
   assert.deepEqual(prompts, [['s2', 'add a login page']])
   assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^⏹ Stopped watching/) // the terminal watched before it
@@ -365,7 +377,8 @@ test('a file for no session, from another chat, or that fails goes nowhere', asy
   const { bot, sent, calls, prompts, emitted } = sessions(t)
   await bot.handle(presses('w:a:s1'))
   await bot.handle(sends({ photo: photo('shot'), caption: '1: look' }, 9))
-  await bot.handle(sends({ photo: photo('shot'), caption: 'look' })) // also when a session is watched
+  await bot.handle(says(OWNER, '/unwatch'))
+  await bot.handle(sends({ photo: photo('shot'), caption: 'look' }))
   assert.match(sent().at(-1).body.text, /^Which session is this for\?/)
   await bot.handle(sends({ photo: photo('shot'), caption: '7: look' }))
   assert.match(sent().at(-1).body.text, /^There is no session 7\./)
@@ -374,7 +387,7 @@ test('a file for no session, from another chat, or that fails goes nowhere', asy
   await bot.handle(sends({ document: { file_id: 'broken' }, caption: '1: look' }))
   assert.equal(sent().at(-1).body.text, "Not sent: The file can&#39;t be fetched from Telegram. Send it again.")
   await bot.handle(sends({ voice: { file_id: 'v' }, caption: '1: look' })) // not a picture or document: not even its caption
-  assert.match(sent().at(-1).body.text, /A picture or a file goes the same way/)
+  assert.match(sent().at(-1).body.text, /Pictures and files go the same way/)
   assert.deepEqual([prompts, emitted], [[], []])
 })
 
@@ -400,7 +413,7 @@ test('a person is invited with a code that works once, and a new code or Remove 
   assert.match(sent().at(-1).body.text, /^Hello Ada, Pinokio is connected/)
   assert.deepEqual([stateOf(ada).paired, stateOf(ada).code, bot.user(ADA).person.id, bot.user(OWNER).person], [true, '', ada.id, null])
   await bot.handle(says(ADA, `/start ${code}`)) // pressed again
-  assert.match(sent().at(-1).body.text, /^\nEach session has a number/)
+  assert.match(sent().at(-1).body.text, /^\nResume a session with/)
   await bot.handle(says(EVE, `/start ${code}`)) // passed on
   assert.match(sent().at(-1).body.text, /not valid/)
 
@@ -436,7 +449,7 @@ function several(t) {
     return person
   }
   const persons = { ada: add('Ada', 'developer', ADA), ben: add('Ben', 'viewer', BEN), eve: add('Eve', 'admin', EVE) }
-  const make = (id, source) => Object.assign(Object.create(shell), { id, source_message: source, lastUserInputAt: 0, monitor: 'start', done: false, shell: 'bash' })
+  const make = (id, source) => Object.assign(Object.create(shell), { id, path: store.root, source_message: source, lastUserInputAt: 0, monitor: 'start', done: false, shell: 'bash' })
   const shells = [make(terminalOf(SHOP, 'aaaaaaaa'), 'shop-terminal'), make(terminalOf(BANK, 'bbbbbbbb'), 'bank-terminal'), make(`shell/workspace-${SHOP}?session=${SHOP}`, 'npm start')]
   kernel.shell.shells = shells
   kernel.homedir = store.root
@@ -444,7 +457,7 @@ function several(t) {
     await all.bot.handle(says(chat, '/sessions'))
     const { chat_id: to, reply_markup: keys } = all.sent().at(-1).body
     assert.equal(to, chat)
-    return keys ? keys.inline_keyboard.map(([button]) => button.text.replace(/^👁 /, '').split(' · ')[0]) : []
+    return keys ? keys.inline_keyboard.map(([button]) => button.text.replace(/^▶ /, '').split(' · ')[0]) : []
   }
   return { ...all, ...persons, shells, list, to: (chat) => all.sent().filter((call) => call.body.chat_id === chat).map((call) => call.body) }
 }
@@ -545,6 +558,101 @@ test('the owner is told about all sessions, the others about those they use or w
   tell({ type: 'ask', id: 'q2', kind: 'execute', title: 'npm test', outcome: 'allowed' })
   await settle()
   assert.deepEqual(edits().slice(-2), [[OWNER, '✅ '], [EVE, '✅ ']])
+})
+
+// ---- the active session, and previous ones ----------------------------------------------------------
+test('what is written without a number goes to the active session of that chat, also files and /clear', async (t) => {
+  const { bot, sent, calls, emitted, prompts, shells, look, list, to, inside } = several(t)
+  const typed = async (update) => {
+    const before = emitted.length
+    await bot.handle(update)
+    await new Promise((resolve) => setTimeout(resolve, 170))
+    return emitted.slice(before).filter((item) => item.paste).map((item) => [item.id === shells[0].id ? 'shop' : item.id === shells[1].id ? 'bank' : item.id, item.emit])
+  }
+  inside.set(shells[1].id, { uri: 'claude:x', name: 'Fix the bank' })
+  assert.deepEqual((await list(OWNER)).slice(0, 2), ['[1] shop-terminal', '[2] Fix the bank']) // by its name
+  assert.deepEqual(await typed(says(OWNER, 'nobody is active')), [])
+  assert.match(sent().at(-1).body.text, /Resume a session with/)
+
+  await bot.handle(presses('w:t:1'))
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[1\] shop-terminal .*<\/b> is active: what you write here goes to it\.\n<pre>/)
+  await bot.handle(presses('w:t:1', ADA))
+  await bot.handle(presses('w:t:2'))
+  assert.deepEqual(await typed(says(OWNER, 'hello')), [['bank', 'hello']])
+  assert.deepEqual(await typed(says(ADA, '/clear')), [['shop', '/clear']]) // not a command of the bot
+  assert.deepEqual(await typed(says(OWNER, '1: other')), [['shop', 'other']])
+  assert.deepEqual(await typed(says(OWNER, '9: gone')), [])
+  assert.deepEqual(await typed(sends({ document: { file_id: 'f1', file_name: 'a.md' }, caption: 'read' }, ADA)), [['shop', "read '.pinokio-temp/a.md'"]])
+  await bot.handle(presses('w:t:3', BEN))
+  assert.doesNotMatch(sent().at(-1).body.text, /is active/)
+  assert.deepEqual(await typed(says(BEN, 'stop')), [])
+  assert.match(sent().at(-1).body.text, /only look/)
+  await bot.handle(presses('w:a:s1', EVE))
+  await bot.handle(says(EVE, 'go on'))
+  assert.deepEqual(prompts, [['s1', 'go on']])
+  await bot.handle(says(ADA, '/start'))
+  assert.match(sent().at(-1).body.text, /Resume a session with/)
+
+  // the message of a session that is not active has Resume, the other has not
+  await look(1000)
+  const start = Date.now()
+  for (const item of shells.slice(0, 2)) Object.assign(item, { lastUserInputAt: start, monitor: 'work' })
+  await look(start + 3000)
+  await look(start + 7000)
+  const waits = to(OWNER).filter((body) => / waits\./.test(body.text)).map((body) => body.reply_markup.inline_keyboard[1].map((button) => button.callback_data))
+  assert.deepEqual(waits, [['w:t:1', 'te:1'], ['te:2']])
+  await bot.handle(presses('w:t:1'))
+  assert.deepEqual(await typed(says(OWNER, 'here')), [['shop', 'here']])
+  await bot.handle(says(OWNER, '/unwatch'))
+  assert.deepEqual(await typed(says(OWNER, 'hello')), [])
+  shells[0].done = true
+  await bot.handle(says(ADA, 'too late'))
+  assert.match(sent().at(-1).body.text, /^Not sent: This terminal has ended\./)
+  assert.equal(calls.some((call) => call.body && call.body.text === ''), false)
+})
+
+test('/previous_sessions lists by project what does not run, and Resume starts it once and makes it active', async (t) => {
+  const { bot, sent, calls, past, inside, resumed, shells, emitted, store, people, kernel } = several(t)
+  const uuid = (n) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
+  const item = (n, more) => ({ uri: `claude:${uuid(n)}`, name: `Session <${n}>`, summary: 'and then\nthis', provider_label: 'Claude', cwd: store.root, workspace_name: 'shop', resume_capable: true, timestamp: Date.now() - n * 3600_000, ...more })
+  past.push(...Array.from({ length: 12 }, (_, n) => item(n + 1)), item(20, { cwd: 'C:/elsewhere' }), item(21, { resume_capable: false }), item(22, { cwd: 'C:/bank', summary: 'Session <22> starts the same' }))
+  inside.set(shells[0].id, { uri: `claude:${uuid(1)}`, name: 'Session <1>' }) // runs already
+  const buttons = (body) => body.reply_markup.inline_keyboard.flat().map((button) => [button.text, button.callback_data])
+
+  for (const chat of [ADA, BEN]) {
+    await bot.handle(says(chat, '/previous_sessions'))
+    assert.match(sent().at(-1).body.text, /^Only the owner and the admins/)
+    for (const data of [`pl:${SHOP}:0`, `pr:claude:${uuid(2)}`]) {
+      await bot.handle(presses(data, chat))
+      assert.match(calls.at(-1).body.text, /^Only the owner and the admins/)
+    }
+  }
+  await bot.handle(says(OWNER, '/previous_sessions'))
+  assert.deepEqual(buttons(sent().at(-1).body), [['shop (11)', `pl:${SHOP}:0`], ['bank (1)', `pl:${BANK}:0`]])
+  const page = async (data) => {
+    await bot.handle(presses(data))
+    return calls.filter((call) => call.method === 'editMessageText').at(-1).body
+  }
+  const first = await page(`pl:${SHOP}:0`)
+  assert.match(first.text, /^Previous sessions in <b>shop<\/b>, 1 to 8 of 11:\n\n<b>Session &lt;2&gt;<\/b>\nClaude · 2h ago\nand then this\n\n/)
+  assert.deepEqual([buttons(first).length, buttons(first)[0], buttons(first)[8]], [9, ['▶ Resume: Session <2>', `pr:claude:${uuid(2)}`], ['Older ▸', `pl:${SHOP}:8`]])
+  assert.deepEqual(buttons(await page(`pl:${SHOP}:8`)).map(([text]) => text), ['▶ Resume: Session <10>', '▶ Resume: Session <11>', '▶ Resume: Session <12>', '◂ Newer'])
+  assert.doesNotMatch((await page(`pl:${BANK}:0`)).text, /starts the same/)
+  for (const row of [first, await page(`pl:${SHOP}:8`)].flatMap(buttons)) assert.ok(Buffer.byteLength(row[1]) <= 64)
+
+  await Promise.all([bot.handle(presses(`pr:claude:${uuid(3)}`)), settle().then(() => bot.handle(presses(`pr:claude:${uuid(3)}`)))])
+  await settle()
+  assert.deepEqual(resumed, [`claude:${uuid(3)}`])
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[\d+\] Session &lt;3&gt; · [^<]+<\/b> is active/)
+  assert.equal(people.recent(1)[0].what, 'resumed "Session <3>" in shop, on Telegram')
+  await bot.handle(says(OWNER, 'go on'))
+  assert.deepEqual([emitted.at(-1).id, emitted.at(-1).emit], [kernel.shell.shells.at(-1).id, 'go on'])
+  // one that runs is not started again, but active
+  await bot.handle(presses(`pr:claude:${uuid(1)}`))
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[\d+\] Session &lt;1&gt;/)
+  await bot.handle(presses(`pr:claude:${uuid(20)}`)) // not in a project
+  assert.match(calls.at(-1).body.text, /not there any more/)
+  assert.equal(resumed.length, 1)
 })
 
 // ---- the page ---------------------------------------------------------------------------------------

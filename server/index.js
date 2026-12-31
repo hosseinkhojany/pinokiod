@@ -12721,25 +12721,45 @@ class Server {
     })
     // a restart of the server comes here again: one bot may read the messages
     if (this.stopTelegram) this.stopTelegram()
-    // A new terminal in a project's folder, started as its page would start it, with the id of the
-    // project's own "New terminal": the project's page lists it and opens it. provider: "" for a plain one.
-    const startTerminal = async ({ project, provider: key }) => {
-      const provider = getTerminalStarterProviders().find((item) => item.key === key)
-      const id = `shell/workspace-${project.id}-terminal?session=${crypto.randomUUID()}`
-      const request = { method: "kernel.bin.exec", mode: "run", id, path: project.path, input: true, client: { cols: 100, rows: 30 } }
-      if (provider) {
-        const { conda, env } = await managedLaunchOverridesFor(provider.key)
-        Object.assign(request, { message: buildTerminalStartCommand(provider, provider.defaultLaunchMode) || provider.startCommand || provider.command, env })
+    // A terminal, started as its page would start it. Without a command it is a plain one.
+    const runTerminal = async ({ id, path: cwd, provider, message }) => {
+      const request = { method: "kernel.bin.exec", mode: "run", id, path: cwd, input: true, client: { cols: 100, rows: 30 } }
+      if (message) {
+        const { conda, env } = await managedLaunchOverridesFor(provider)
+        Object.assign(request, { message, env })
         if (conda) request.conda = conda
       }
       this.kernel.api.process(request).catch((error) => console.error("[telegram] the terminal did not start:", error && error.message))
       return id
     }
+    const terminals = {
+      providers: () => getTerminalStarterProviders().map(({ key, label }) => ({ key, label })),
+      // With the id of the project's own "New terminal": the project's page lists it and opens it. provider: "" for a plain one
+      start: ({ project, provider: key }) => {
+        const provider = getTerminalStarterProviders().find((item) => item.key === key)
+        return runTerminal({
+          id: `shell/workspace-${project.id}-terminal?session=${crypto.randomUUID()}`,
+          path: project.path,
+          provider: key,
+          message: provider && (buildTerminalStartCommand(provider, provider.defaultLaunchMode) || provider.startCommand || provider.command)
+        })
+      },
+      // Earlier sessions of coding agents, as /home?mode=terminals lists them
+      previous: () => buildTerminalSessions(false, { cacheOnly: false }),
+      // With the id that the page of the session has (/shell/:id): that page then opens this terminal
+      resume: ({ url, cwd, provider }) => {
+        const { pathname, searchParams } = new URL(url, "http://localhost")
+        const query = new URLSearchParams(["session", "terminal_id"].filter((name) => searchParams.has(name)).map((name) => [name, searchParams.get(name)]))
+        return runTerminal({ id: `${pathname.slice(1)}?${query}`, path: cwd, provider, message: searchParams.get("message") })
+      },
+      // The coding agents in the terminals that run: id of the terminal -> { uri, name }
+      agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler)
+    }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,
       people: this.access.people,
       agents,
-      terminals: { providers: () => getTerminalStarterProviders().map(({ key, label }) => ({ key, label })), start: startTerminal },
+      terminals,
       audit: (req, what) => this.access.audit(req, what)
     })
     registerPeopleRoutes(this.app, {

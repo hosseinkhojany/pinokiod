@@ -11,6 +11,8 @@
 //                                    and documents that came with it. Without a caption the text is empty
 //   numbered(fn)                     fn(number, user) gives the target of "<number>: text", which then goes
 //                                    to its reply handler as a reply would
+//   active(fn)                       fn(user) gives the target of what a user writes without a number or
+//                                    a reply, if there is one
 //   users()                          who can be written to
 //   send(html, options), edit(id, html, options)   to the owner, or to options.chat
 //
@@ -66,6 +68,7 @@ class Telegram {
   button(prefix, fn) { this.buttons.set(prefix, fn) }
   reply(kind, fn) { this.replies.set(kind, fn) }
   numbered(fn) { this.number = fn }
+  active(fn) { this.activeOf = fn }
 
   // ---- settings ---------------------------------------------------------------------------
   config() { return this.kernel.store.get("telegram") || {} }
@@ -242,7 +245,15 @@ class Telegram {
       try { said = fn ? await fn(rest.join(":"), user, press) : "This button does nothing any more." } catch (error) { said = error.message }
       return this.api("answerCallbackQuery", { callback_query_id: press.id, text: said ? String(said).slice(0, 200) : undefined }).catch(() => {})
     }
-    if (command && this.commands.has(command)) return this.commands.get(command).fn(words.join(" "), user)
+    if (command === "start") return this.send(this.help(), { chat: chat.id })
+    // others, such as /clear, are for the session that is active
+    if (command && this.commands.has(command)) {
+      try {
+        return await this.commands.get(command).fn(words.join(" "), user)
+      } catch (error) {
+        return this.send(`⚠️ ${escape(error.message)}`, { chat: chat.id })
+      }
+    }
     if (!fileOf(message)) return this.hear(user, message, text)
     return message.media_group_id ? this.gather(user, message) : this.hearFiles(user, [message])
   }
@@ -273,7 +284,9 @@ class Telegram {
       if (!target) return this.send(`There is no session ${numbered[1]}. /sessions shows what runs.`, { chat, replyTo: message.message_id })
       return this.deliver(user, target, numbered[2], message, files)
     }
-    if (files.length) return this.send("Which session is this for? Send it as a reply to a message of the session, or with its number as the caption: <code>1: text</code>. /sessions shows what runs.", { chat, replyTo: message.message_id })
+    const active = this.activeOf && this.activeOf(user)
+    if (active && (text || files.length)) return this.deliver(user, active, text, message, files)
+    if (files.length) return this.send("Which session is this for? Send it as a reply to a message of the session, or with its number as the caption: <code>1: text</code>. Or resume a session with /sessions first.", { chat, replyTo: message.message_id })
     return this.send(this.help(), { chat })
   }
   async deliver(user, target, text, message, files) {
@@ -310,7 +323,7 @@ class Telegram {
   }
   help() {
     const lines = [...this.commands].map(([name, { description }]) => `/${name} ${escape(description)}`)
-    return [...lines, "", "Each session has a number, as [1]. Write <code>1: text</code> to send text to session 1, or reply to a message of a session. A picture or a file goes the same way, with the text as its caption."].join("\n")
+    return [...lines, "", "Resume a session with /sessions or /previous_sessions, or start one with /new: it is active then, and what you write here goes to it. To write to another one, use its number, as <code>1: text</code>, or reply to one of its messages. Pictures and files go the same way."].join("\n")
   }
 }
 
