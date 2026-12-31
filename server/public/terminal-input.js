@@ -37,6 +37,19 @@
       if (id) getSocket().emit({ key: data, id, binary: true })
     })
 
+    // Shift+Enter: the library sends a plain Enter for it, which submits. Send
+    // Escape + Enter instead, the "newline" key of agent programs (Claude Code,
+    // Codex, jcode) in every terminal. Capture phase, so it runs before the
+    // library and does not replace the pages' own key handler.
+    term.element.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || !event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      const id = target()
+      if (!id) return
+      event.preventDefault()
+      event.stopPropagation()
+      getSocket().emit({ key: '\x1b\r', id })
+    }, true)
+
     const programScrolls = () => term.buffer.active.type === 'alternate' || term.modes.mouseTrackingMode !== 'none'
     // A drag belongs to the shell and program it started on. Any other touch is
     // left to the library, which scrolls its scrollback.

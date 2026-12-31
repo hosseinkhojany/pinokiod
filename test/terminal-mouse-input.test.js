@@ -149,6 +149,27 @@ test('a terminal page sends the binary channel to its shell, marked binary', (t)
   assert.deepEqual(sentMessages, [{ key: OLD_FORMAT_REPORT, id: 'shell-1', binary: true }])
 })
 
+test('Shift+Enter sends Escape + Enter, plain Enter is left to the terminal', (t) => {
+  const { window, term, attach, connection } = page(t)
+  const sent = []
+  connection.emit = (message) => sent.push({ ...message })
+  attach()
+  const press = (init) => {
+    const event = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
+    term.element.dispatchEvent(event)
+    return event
+  }
+  assert.equal(press({ shiftKey: true }).defaultPrevented, true)
+  assert.deepEqual(sent, [{ key: '\x1b\r', id: 'shell-1' }])
+  for (const init of [{}, { shiftKey: true, ctrlKey: true }, { shiftKey: true, altKey: true }]) {
+    assert.equal(press(init).defaultPrevented, false)
+  }
+  // no open connection: left to the terminal
+  connection.ws.readyState = window.WebSocket.CONNECTING
+  assert.equal(press({ shiftKey: true }).defaultPrevented, false)
+  assert.equal(sent.length, 1)
+})
+
 test('a finger drag in a full-screen program is replayed as one wheel step per row', (t) => {
   const { wheel, touch, attach } = page(t, { screen: 'alternate' })
   attach()
