@@ -1,0 +1,58 @@
+// Telegram (server/lib/telegram.js, telegram_sessions.js): the section of the Settings page that connects a bot.
+//
+//   GET  /telegram/state              { ok, connected, bot, paired, chat, code, error }
+//   POST /telegram/connect  { token } checked with Telegram and saved; then a code to pair the chat
+//   POST /telegram/pair               a new code
+//   POST /telegram/test               a message to the paired chat
+//   POST /telegram/forget             the token and the chat are deleted
+//
+// Whoever pairs a chat can answer the AI Agent and type into terminals from there. Developers and
+// viewers can't get here: People.may() (server/lib/people.js) does not name these.
+const express = require("express")
+const Agents = require("../lib/agents")
+const Telegram = require("../lib/telegram")
+const telegramSessions = require("../lib/telegram_sessions")
+const { ownPagesOnly } = require("../lib/access")
+const { fail } = require("../lib/projects")
+
+module.exports = function registerTelegramRoutes(app, { kernel, agents = new Agents({ kernel }), audit = () => {}, log = () => {}, bot = new Telegram({ kernel }) }) {
+  const router = express.Router()
+  const json = (fn) => async (req, res) => {
+    try {
+      res.json({ ok: true, ...(await fn(req)) })
+    } catch (error) {
+      res.status(error.status || 500).json({ ok: false, error: error.message })
+    }
+  }
+  router.use(ownPagesOnly, (req, res, next) => (req.person ? res.status(403).json({ ok: false, error: "You have no access to this." }) : next()))
+
+  router.get("/state", json(() => bot.state()))
+  router.post("/connect", json(async (req) => {
+    await bot.connect(req.body && req.body.token)
+    audit(req, `connected Pinokio to the Telegram bot @${bot.state().bot}`)
+    return bot.state()
+  }))
+  router.post("/pair", json(() => {
+    bot.pair()
+    return bot.state()
+  }))
+  router.post("/test", json(async () => {
+    if (!bot.ready()) throw fail(409, "Open the bot in Telegram and press Start first.")
+    await bot.send("✅ Pinokio can send you messages here.")
+    return bot.state()
+  }))
+  router.post("/forget", json((req) => {
+    bot.forget()
+    audit(req, "disconnected Pinokio from Telegram")
+    return bot.state()
+  }))
+  app.use("/telegram", router)
+
+  const features = telegramSessions(bot, { kernel, agents, audit: (what) => log(what) })
+  bot.start()
+  // what stops it, for when the server starts again in this process
+  return () => {
+    features.stop()
+    bot.stop()
+  }
+}

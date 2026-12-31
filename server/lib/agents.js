@@ -61,6 +61,7 @@ class Agents {
     this.root = path.join(kernel.store.root, "agents")
     this.live = new Map() // id -> what is only known while Pinokio runs
     this.questions = new Map()
+    this.watchers = new Set() // (live, event) for every event of every session: Telegram
     // sessions that wait start again with the new provider
     jcode.providerChanged = () => { for (const live of this.live.values()) if (live.status === "ready") this.end(live).catch(() => {}) }
   }
@@ -143,6 +144,8 @@ class Agents {
       fs.appendFileSync(this.logFile(live.id), `${JSON.stringify(kept)}\n`)
     }
     for (const listener of live.listeners) listener(event)
+    // what fails there never stops the agent
+    for (const watch of this.watchers) try { watch(live, event) } catch (_) {}
   }
   status(live, status) {
     live.status = status

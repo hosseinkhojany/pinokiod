@@ -33,6 +33,8 @@ const registerGithubAuthRoutes = require('./routes/github_auth')
 const registerGitPageRoutes = require('./routes/git_page')
 const registerPeopleRoutes = require('./routes/people')
 const registerProjectRoutes = require('./routes/projects')
+const registerTelegramRoutes = require('./routes/telegram')
+const Agents = require('./lib/agents')
 const AppRunTabs = require('./lib/app_run_tabs')
 const Access = require('./lib/access')
 const ServerAutolaunch = require('./autolaunch')
@@ -12666,10 +12668,21 @@ class Server {
       audit: (req, what) => this.access.audit(req, what),
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
     })
+    // one list of open AI Agent sessions, for their pages and for Telegram
+    const agents = new Agents({ kernel: this.kernel })
     registerAgentRoutes(this.app, {
       kernel: this.kernel,
+      agents,
       audit: (req, what) => this.access.audit(req, what),
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
+    })
+    // a restart of the server comes here again: one bot may read the messages
+    if (this.stopTelegram) this.stopTelegram()
+    this.stopTelegram = registerTelegramRoutes(this.app, {
+      kernel: this.kernel,
+      agents,
+      audit: (req, what) => this.access.audit(req, what),
+      log: (what) => this.access.people.audit('Telegram', what)
     })
     registerPeopleRoutes(this.app, {
       kernel: this.kernel,

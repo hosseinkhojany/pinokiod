@@ -1,0 +1,241 @@
+// Telegram: the bot (server/lib/telegram.js), what it tells about sessions (telegram_sessions.js) and the
+// section of the Settings page (server/public/telegram-settings.js). Telegram is played by a fake fetch.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+const { JSDOM } = require('jsdom')
+const Store = require('../kernel/store')
+const Telegram = require('../server/lib/telegram')
+const telegramSessions = require('../server/lib/telegram_sessions')
+
+const TOKEN = '123456789:AAHfakefakefakefakefakefakefakefake'
+const OWNER = 5
+
+// A Telegram that answers every method; getUpdates never ends, so no loop runs
+function fakeTelegram(answers = {}) {
+  const calls = []
+  let next = 100
+  const fetch = async (url, init) => {
+    const method = url.split('/').pop()
+    const body = JSON.parse(init.body)
+    if (method === 'getUpdates') return new Promise(() => {})
+    const answer = answers[method] ? answers[method](body) : { ok: true, result: method === 'sendMessage' ? { message_id: (next += 1) } : true }
+    calls.push({ url, method, body, result: answer.result })
+    return { json: async () => answer }
+  }
+  return { fetch, calls, sent: () => calls.filter((call) => call.method === 'sendMessage') }
+}
+function setup(t, { paired = true, answers } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const store = Object.assign(Object.create(Store.prototype), { root })
+  if (paired) store.set('telegram', { token: TOKEN, bot: 'pinokio_bot', bot_id: 1, chat_id: OWNER, chat_name: 'Ada' })
+  const telegram = fakeTelegram(answers)
+  const kernel = { store }
+  const bot = new Telegram({ kernel, fetch: telegram.fetch, wait: async () => {} })
+  t.after(() => bot.stop())
+  return { store, kernel, bot, ...telegram }
+}
+const says = (chat, text, more) => ({ update_id: 1, message: { message_id: 50, chat: { id: chat, type: 'private', first_name: 'Ada' }, text, ...more } })
+const presses = (data) => ({ update_id: 2, callback_query: { id: 'press', data, message: { message_id: 7, chat: { id: OWNER, type: 'private' } } } })
+
+// ---- the bot ----------------------------------------------------------------------------------------
+test('a token is checked with Telegram, never shown, and the chat is paired by the code once', async (t) => {
+  const { bot, store, calls, sent } = setup(t, { paired: false, answers: { getMe: () => ({ ok: true, result: { id: 1, username: 'pinokio_bot' } }) } })
+  await assert.rejects(bot.connect('not a token'), (error) => error.status === 400)
+  await bot.connect(` ${TOKEN} `)
+  assert.equal(calls[0].url, `https://api.telegram.org/bot${TOKEN}/getMe`)
+  const state = bot.state()
+  assert.equal(JSON.stringify(state).includes(TOKEN), false)
+  assert.deepEqual([state.connected, state.paired, state.bot, /^[0-9a-f]{8}$/.test(state.code)], [true, false, 'pinokio_bot', true])
+
+  await bot.handle(says(9, `/start ${state.code}`, { chat: { id: 9, type: 'group' } }))
+  await bot.handle(says(9, '/start 00000000'))
+  assert.equal(store.get('telegram').chat_id, undefined)
+  bot.code.until = Date.now() - 1 // ran out
+  await bot.handle(says(8, `/start ${state.code}`))
+  assert.equal(store.get('telegram').chat_id, undefined)
+
+  const code = bot.pair()
+  await bot.handle(says(OWNER, `/start ${code}`))
+  assert.deepEqual([store.get('telegram').chat_id, store.get('telegram').chat_name, bot.state().paired, bot.state().code], [OWNER, 'Ada', true, ''])
+  await bot.handle(says(9, `/start ${code}`)) // used already
+  assert.equal(store.get('telegram').chat_id, OWNER)
+  assert.deepEqual(sent().map((call) => call.body.chat_id), [9, 9, 8, OWNER, 9])
+  assert.match(sent()[3].body.text, /Pinokio is connected/)
+
+  bot.forget()
+  assert.deepEqual([store.get('telegram'), bot.state().connected], [undefined, false])
+})
+
+test('only the paired chat is heard: commands, buttons and replies', async (t) => {
+  const { bot, sent, calls } = setup(t, { answers: { sendMessage: (() => { let n = 0; return () => (n += 1) === 1 ? { ok: false, error_code: 429, parameters: { retry_after: 1 } } : { ok: true, result: { message_id: 200 + n } } })() } })
+  const heard = []
+  bot.command('sessions', 'what runs', (words) => heard.push(['command', words]))
+  bot.button('x', (rest) => { heard.push(['button', rest]); return 'Done' })
+  bot.reply('thing', (target, text) => heard.push(['reply', target.id, text]))
+
+  await bot.handle(says(9, '/sessions'))
+  await bot.handle({ update_id: 3, callback_query: { id: 'p', data: 'x:1', message: { chat: { id: 9 } } } })
+  assert.deepEqual([heard, calls.length], [[], 0])
+
+  await bot.handle(says(OWNER, '/sessions@pinokio_bot all'))
+  await bot.handle(presses('x:a:b'))
+  assert.deepEqual([calls.at(-1).method, calls.at(-1).body], ['answerCallbackQuery', { callback_query_id: 'press', text: 'Done' }])
+  const id = await bot.send('hello', { target: { kind: 'thing', id: 'T' } })
+  assert.equal(id, 202) // after one "too many requests"
+  await bot.handle(says(OWNER, 'go on', { reply_to_message: { message_id: id } }))
+  await bot.handle(says(OWNER, 'and?', { reply_to_message: { message_id: 1 } }))
+  assert.deepEqual(heard, [['command', 'all'], ['button', 'a:b'], ['reply', 'T', 'go on']])
+  assert.match(sent().at(-1).body.text, /belongs to nothing/)
+})
+
+// ---- sessions ---------------------------------------------------------------------------------------
+function sessions(t) {
+  const all = setup(t)
+  const answers = []
+  const prompts = []
+  const emitted = []
+  const agents = {
+    watchers: new Set(),
+    live: new Map([['s1', { id: 's1', status: 'ready' }]]),
+    saved: () => [{ id: 's1', title: 'Fix the login', project_id: 'p1' }],
+    answer: (session, question, allow) => answers.push([session.id, question, allow]),
+    prompt: async (session, text) => prompts.push([session.id, text]),
+  }
+  all.store.set('projects', [{ id: 'p1', name: 'shop' }])
+  const rows = ['$ claude', 'Do you want to run npm test?', '1. Yes  2. No', '']
+  const shell = {
+    id: 'shell/terminals-claude-x?cwd=C:/shop', path: 'C:/shop', source_message: 'claude', monitor: 'start', lastUserInputAt: 0, done: false,
+    vt: { rows: rows.length, buffer: { active: { baseY: 0, getLine: (y) => ({ translateToString: () => rows[y] }) } } },
+    setUserActive() { this.lastUserInputAt = Date.now() },
+  }
+  all.kernel.shell = { shells: [shell], get: (id) => all.kernel.shell.shells.find((item) => item.id === id) || null, emit: (params) => emitted.push(params) }
+  const features = telegramSessions(all.bot, { kernel: all.kernel, agents, every: () => null })
+  const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
+  return { ...all, agents, answers, prompts, emitted, shell, rows, look: features.look, tell }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+test('an AI Agent question has Allow and Deny, and "finished" can be answered by a reply', async (t) => {
+  const { bot, sent, calls, answers, prompts, tell } = sessions(t)
+  tell({ type: 'status', status: 'working' })
+  tell({ type: 'ask', id: 'q1', kind: 'execute', title: 'npm test' })
+  await settle()
+  const question = sent().at(-1).body
+  assert.match(question.text, /Fix the login · shop<\/b> asks to run:\n<pre>npm test<\/pre>/)
+  assert.deepEqual(question.reply_markup.inline_keyboard[0].map((button) => button.callback_data), ['aa:q1:1', 'aa:q1:0'])
+
+  await bot.handle(presses('aa:q1:1'))
+  assert.deepEqual(answers, [['s1', 'q1', true]])
+  tell({ type: 'ask', id: 'q1', kind: 'execute', title: 'npm test', outcome: 'allowed' })
+  await settle()
+  assert.match(calls.find((call) => call.method === 'editMessageText').body.text, /^✅ Allowed/)
+  await bot.handle(presses('aa:q1:0')) // answered already
+  assert.equal(calls.at(-1).body.text, 'This question is no longer open.')
+
+  tell({ type: 'message', id: 'm', html: '<p>All tests pass &amp; done.</p>' })
+  tell({ type: 'status', status: 'ready' })
+  tell({ type: 'status', status: 'ready' }) // nothing new
+  await settle()
+  const finished = sent().filter((call) => /finished/.test(call.body.text))
+  assert.equal(finished.length, 1)
+  assert.match(finished[0].body.text, /All tests pass &amp; done\./)
+  await bot.handle(says(OWNER, 'now deploy', { reply_to_message: { message_id: finished[0].result.message_id } }))
+  assert.deepEqual(prompts, [['s1', 'now deploy']])
+})
+
+test('a terminal that worked after a person typed and went quiet sends its screen once, with keys', async (t) => {
+  const { bot, sent, emitted, shell, look } = sessions(t)
+  assert.equal(telegramSessions.terminalTitle(shell), 'claude · shop')
+  await look(1000) // first sight
+  shell.lastUserInputAt = 2000
+  shell.monitor = 'typed'
+  await look(2000)
+  await look(8000) // only the echo of the keys: no news
+  shell.monitor = 'working'
+  await look(14_000)
+  assert.equal(sent().length, 0)
+  await look(20_000)
+  await look(30_000)
+  assert.equal(sent().length, 1)
+  const waits = sent()[0].body
+  assert.match(waits.text, /claude · shop<\/b> waits\.\n<pre>\$ claude\nDo you want to run npm test\?\n1\. Yes  2\. No<\/pre>/)
+  assert.deepEqual(waits.reply_markup.inline_keyboard[0].map((button) => button.text), ['1', '2', '3', 'Enter', 'Esc'])
+
+  await bot.handle(presses(waits.reply_markup.inline_keyboard[0][0].callback_data))
+  await bot.handle(says(OWNER, 'yes please', { reply_to_message: { message_id: sent()[0].result.message_id } }))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.deepEqual(emitted.map((item) => [item.emit, Boolean(item.paste)]), [['1', false], ['yes please', true], ['\r', false]])
+
+  shell.done = true
+  await look(31_000)
+  assert.match(sent().at(-1).body.text, /claude · shop<\/b> ended\./)
+})
+
+test('a script nobody typed in stays silent', async (t) => {
+  const { sent, shell, look, kernel } = sessions(t)
+  await look(1000)
+  for (let now = 2000; now < 30_000; now += 2000) {
+    shell.monitor = now < 15_000 ? `step ${now}` : shell.monitor
+    await look(now)
+  }
+  kernel.shell.shells = []
+  await look(40_000)
+  assert.equal(sent().length, 0)
+})
+
+test('/sessions lists what runs, and Watch streams the screen of a terminal', async (t) => {
+  const { bot, sent, calls, rows, look } = sessions(t)
+  await bot.handle(says(OWNER, '/sessions'))
+  const list = sent().at(-1).body.reply_markup.inline_keyboard.map(([button]) => button.callback_data)
+  assert.deepEqual(list, ['w:t:1', 'w:a:s1'])
+  await bot.handle(presses('w:t:1'))
+  assert.match(sent().at(-1).body.text, /^👁 <b>claude · shop<\/b>/)
+  rows[1] = 'Running npm test…'
+  await look(Date.now() + 5000)
+  const edit = calls.filter((call) => call.method === 'editMessageText').at(-1)
+  assert.match(edit.body.text, /Running npm test…/)
+  await bot.handle(says(OWNER, '/unwatch'))
+  rows[1] = 'Done'
+  await look(Date.now() + 10_000)
+  assert.equal(calls.filter((call) => call.method === 'editMessageText').length, 1)
+})
+
+// ---- the page ---------------------------------------------------------------------------------------
+test('the Settings section shows each state, and keeps the token when Connect fails', async (t) => {
+  const page = fs.readFileSync(path.resolve(__dirname, '../server/views/settings.ejs'), 'utf8')
+  const section = page.slice(page.indexOf("<section id='telegram'"), page.indexOf('</section>', page.indexOf("<section id='telegram'")) + '</section>'.length)
+  const dom = new JSDOM(section, { url: 'http://localhost:42000/settings', runScripts: 'outside-only' })
+  t.after(() => dom.window.close())
+  const { window } = dom
+  const answers = [{ ok: true, connected: false, paired: false }]
+  let later
+  window.fetch = (url, init) => {
+    const next = answers.shift()
+    if (next) return Promise.resolve({ ok: next.ok, json: async () => next })
+    return new Promise((resolve) => { later = (payload) => resolve({ ok: payload.ok, json: async () => payload }) })
+  }
+  const read = (name) => fs.readFileSync(path.resolve(__dirname, '../server/public', name), 'utf8')
+  for (const name of ['busy.js', 'telegram-settings.js']) window.eval(read(name))
+  const $ = (name) => window.document.querySelector(`[data-telegram-${name}]`)
+  await settle()
+  assert.deepEqual([$('loading').hidden, $('connect').hidden, $('pair').hidden, $('paired').hidden], [true, false, true, true])
+
+  $('connect').elements.token.value = 'wrong'
+  $('connect').querySelector('button').click()
+  const button = $('connect').querySelector('button')
+  assert.deepEqual([button.disabled, button.getAttribute('aria-busy')], [true, 'true'])
+  later({ ok: false, error: 'This is not a bot token.' })
+  await settle()
+  assert.deepEqual([button.disabled, $('error').textContent, $('connect').elements.token.value], [false, 'This is not a bot token.', 'wrong'])
+
+  button.click()
+  later({ ok: true, connected: true, paired: false, bot: 'pinokio_bot', code: 'abcd1234' })
+  await settle()
+  assert.deepEqual([$('connect').hidden, $('pair').hidden, $('error').hidden], [true, false, true])
+  assert.match($('steps').textContent, /Open @pinokio_bot in Telegram and press Start, or send it: \/start abcd1234/)
+  assert.equal($('open').href, 'https://t.me/pinokio_bot?start=abcd1234')
+})

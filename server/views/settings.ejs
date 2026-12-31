@@ -653,6 +653,7 @@ body.settings-page .settings-static {
 }
 
 body.settings-page .item input[type=text],
+body.settings-page .item input[type=password],
 body.settings-page .item select,
 body.settings-page .debug-path-form input[type=text],
 body.settings-page .debug-shell-controls select {
@@ -667,6 +668,7 @@ body.settings-page .debug-shell-controls select {
 }
 
 body.settings-page .item input[type=text]:focus,
+body.settings-page .item input[type=password]:focus,
 body.settings-page .item select:focus,
 body.settings-page .debug-path-form input[type=text]:focus,
 body.settings-page .debug-shell-controls select:focus {
@@ -689,8 +691,21 @@ body.settings-page .debug-path-form {
   margin-top: 0;
 }
 
-body.settings-page .debug-path-form input[type=text] {
+body.settings-page .debug-path-form input[type=text],
+body.settings-page .telegram-connect input {
   flex: 1 1 280px;
+}
+
+body.settings-page [data-telegram] [hidden] {
+  display: none;
+}
+
+body.settings-page .item .telegram-error {
+  color: #b42318;
+}
+
+body.dark.settings-page .item .telegram-error {
+  color: #fda29b;
 }
 
 body.settings-page .debug-shell-controls select {
@@ -1125,6 +1140,45 @@ document.addEventListener('DOMContentLoaded', function() {
           <i class="fa-solid fa-circle-notch fa-spin"></i> Stand by. Do not close this window..
         </div>
       </section>
+      <% if (hasHome) { %>
+        <section id='telegram' class='task-section settings-section' data-telegram>
+          <div class='task-section-head'>
+            <h2 class='settings-section-title'>Telegram</h2>
+          </div>
+          <div class='item settings-item'>
+            <div class='d'>Pinokio tells you on Telegram when a session is done or asks something. You answer there, and you can watch a session while it works.</div>
+            <div class='d' data-telegram-loading><i class="fa-solid fa-circle-notch fa-spin"></i> Loading…</div>
+            <form class='settings-inline-actions telegram-connect' data-telegram-connect hidden>
+              <input type='password' name='token' placeholder='Bot token' autocomplete='off' aria-label='Bot token'>
+              <button type='submit' class='btn primary'>Connect</button>
+            </form>
+            <div class='explanation' data-telegram-hint hidden>Make a bot: open @BotFather in Telegram, send /newbot, and paste the token it gives you here.</div>
+            <div class='settings-item' data-telegram-pair hidden>
+              <div class='d' data-telegram-steps></div>
+              <div class='settings-inline-actions'>
+                <a class='btn primary' data-telegram-open target='_blank' rel='noopener noreferrer'><i class="fa-brands fa-telegram"></i> Open the bot</a>
+                <button type='button' class='btn' data-telegram-action='pair'>New code</button>
+                <button type='button' class='red btn' data-telegram-action='forget'>Disconnect</button>
+              </div>
+            </div>
+            <div class='settings-item' data-telegram-paired hidden>
+              <div class='d' data-telegram-where></div>
+              <div class='settings-inline-actions'>
+                <button type='button' class='btn' data-telegram-action='test'>Send test message</button>
+                <button type='button' class='red btn' data-telegram-action='forget'>Disconnect</button>
+              </div>
+            </div>
+            <div class='d' data-telegram-said hidden></div>
+            <div class='d telegram-error' data-telegram-problem hidden></div>
+            <div class='d telegram-error' data-telegram-error role='alert' hidden></div>
+            <div class='settings-inline-actions' data-telegram-retry hidden>
+              <button type='button' class='btn' data-telegram-action='retry'>Try again</button>
+            </div>
+          </div>
+        </section>
+        <script src="/busy.js"></script>
+        <script src="/telegram-settings.js"></script>
+      <% } %>
       <% if (hasHome && locals.bin) { %>
         <section id='troubleshoot' class='task-section settings-section troubleshoot'>
           <div class='task-section-head'>

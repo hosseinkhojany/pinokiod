@@ -1774,6 +1774,8 @@ class Shell {
     if (active) {
       this.userActive = true
       this.lastInputAt = Date.now()
+      // a person's keys only (lastInputAt also counts scripts): Telegram tells when the work after it is done
+      this.lastUserInputAt = this.lastInputAt
       const parsedTtl = Number(ttl)
       const timeout = Number.isFinite(parsedTtl) ? parsedTtl : this.userActiveTimeout
       clearTimer()
