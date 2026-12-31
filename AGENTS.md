@@ -16,8 +16,9 @@ They hold for every page, menu and window. The owner asked for them; check them 
    - *nothing there:* a line that says so, not an empty place. "Loading…" and "nothing there" never look the same.
 
    Try each state: slow the server down and let the call fail.
-5. **Use the styles that are there** before you write new ones: `task-section-title`, `task-list` and `task-list-item` in `server/public/task-launcher.css`. New styles must look the same as these.
-6. **Look at the result** as a user, in a wide window and at the width of a phone (375 px): long names, no items, many items.
+5. **Every action looks like a button**: a border all round, round corners, and a different background under the mouse, as `task-button` in `server/public/task-launcher.css`. This holds for "Show more", "Try again", "Load more" and every other control that does something. It never looks like plain text or like a row of the list above it. A link that only goes to another page may look like a link.
+6. **Use the styles that are there** before you write new ones: `task-section-title`, `task-list` and `task-list-item` in `server/public/task-launcher.css`. New styles must look the same as these.
+7. **Look at the result** as a user, in a wide window and at the width of a phone (375 px): long names, no items, many items.
 
 ## Git
 

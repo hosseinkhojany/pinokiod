@@ -5,15 +5,17 @@
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
   padding: 10px; color: inherit; text-decoration: none; font-size: 13px;
 }
-.sessions-row + .sessions-row, .sessions-more { border-top: 1px solid rgba(127, 127, 127, 0.28); }
+.sessions-row + .sessions-row { border-top: 1px solid rgba(127, 127, 127, 0.28); }
 .sessions-row:hover, .sessions-row:focus-visible, .sessions-more:hover { background: rgba(127, 127, 127, 0.18); }
 .sessions-row[data-current="true"] { font-weight: 600; }
 .sessions-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessions-last { overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; opacity: 0.65; }
 .sessions-meta { flex: none; font-size: 11px; opacity: 0.65; }
+/* "Show more" and "Try again": a button, as .task-button in task-launcher.css, not a row of the list */
 .sessions-more {
-  width: 100%; padding: 10px; border-width: 1px 0 0; background: transparent;
-  color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  display: inline-flex; align-items: center; min-height: 28px; margin: 8px 10px; padding: 0 12px;
+  border: 1px solid rgba(127, 127, 127, 0.45); border-radius: 7px; background: transparent;
+  color: inherit; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
 }
 
 /* in the toolbar of a terminal page */
