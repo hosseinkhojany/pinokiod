@@ -214,14 +214,14 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
   const list = sent().at(-1).body.reply_markup.inline_keyboard.map(([button]) => button.callback_data)
   assert.deepEqual(list, ['w:t:1', 'w:a:s1'])
   await bot.handle(presses('w:t:1'))
-  assert.match(sent().at(-1).body.text, /^👁 <b>claude · shop<\/b>/)
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[1\] claude · shop<\/b>/)
   rows[1] = 'Running npm test…'
   await look(Date.now() + 5000)
   const edit = calls.filter((call) => call.method === 'editMessageText').at(-1)
   assert.match(edit.body.text, /Running npm test…/)
   await bot.handle(presses('uw:'))
   const stopped = calls.filter((call) => call.method === 'editMessageText').at(-1).body
-  assert.match(stopped.text, /^⏹ Stopped watching <b>claude · shop<\/b>\n<pre>\$ claude\nRunning npm test…/)
+  assert.match(stopped.text, /^⏹ Stopped watching <b>\[1\] claude · shop<\/b>\n<pre>\$ claude\nRunning npm test…/)
   assert.deepEqual(stopped.reply_markup.inline_keyboard, []) // no buttons left that look live
   rows[1] = 'Done'
   await look(Date.now() + 10_000)
@@ -231,7 +231,7 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
 })
 
 test('/new starts a coding agent in a terminal of a project and watches it, or an AI Agent session', async (t) => {
-  const { bot, sent, calls, starts, created, prompts } = sessions(t)
+  const { bot, sent, calls, starts, created, prompts, emitted } = sessions(t)
   await bot.handle(says(OWNER, '/new'))
   assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard, [[{ text: 'shop', callback_data: 'n:p:p1' }]])
   await bot.handle(presses('n:p:p1'))
@@ -243,16 +243,28 @@ test('/new starts a coding agent in a terminal of a project and watches it, or a
   await settle()
   assert.deepEqual(starts, [['p1', 'claude']])
   const edits = calls.filter((call) => call.method === 'editMessageText').map((call) => call.body.text)
-  assert.deepEqual(edits.slice(-2), ['⏳ Starting Claude in <b>shop</b>…', '▶ Claude in <b>shop</b> started. Reply to its screen below to type to it.'])
-  assert.match(sent().at(-1).body.text, /^👁 <b>npx -y @anthropic-ai\/claude-code@latest · shop<\/b>/)
+  assert.deepEqual(edits.slice(-2), ['⏳ Starting Claude in <b>shop</b>…', '▶ Claude in <b>shop</b> started as <b>[1]</b>. Write <code>1: text</code> to type to it, or reply to its screen below.'])
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[1\] npx -y @anthropic-ai\/claude-code@latest · shop<\/b>/)
 
   await bot.handle(presses('n:s:agent:p1'))
   assert.deepEqual(created, [{ id: 'p1', project_id: 'p1', path: 'C:/shop' }])
   const watching = sent().at(-1)
-  assert.match(watching.body.text, /^👁 Watching <b>AI Agent · shop<\/b>\. Reply to this message with what it should do\./)
+  assert.match(watching.body.text, /^👁 Watching <b>\[2\] AI Agent · shop<\/b>\. It waits for its first request\. Write <code>2: text<\/code>/)
   await bot.handle(says(OWNER, 'add a login page', { reply_to_message: { message_id: watching.result.message_id } }))
   assert.deepEqual(prompts, [['s2', 'add a login page']])
   assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^⏹ Stopped watching/) // the terminal watched before it
+
+  // "<number>: text" goes to that session without a reply, and gets a 👍
+  await bot.handle(says(OWNER, '1: commit and push'))
+  await bot.handle(says(OWNER, '[2]: and add tests'))
+  await bot.handle(says(OWNER, '9: hello'))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.deepEqual(emitted.map((item) => item.emit), ['commit and push', '\r'])
+  assert.deepEqual(prompts.at(-1), ['s2', 'and add tests'])
+  assert.equal(calls.filter((call) => call.method === 'setMessageReaction').length, 3)
+  assert.match(sent().at(-1).body.text, /^There is no session 9\./)
+  await bot.handle(says(OWNER, '12:30 lunch')) // no such session: not sent anywhere
+  assert.equal(emitted.length, 2)
 })
 
 // ---- the page ---------------------------------------------------------------------------------------

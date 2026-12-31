@@ -6,6 +6,8 @@
 //                                    what it gives back is shown to the owner for a moment
 //   reply(kind, fn)                  fn(target, text, message) for a reply to a message that was sent
 //                                    with { target: { kind, ... } }
+//   numbered(fn)                     fn(number) gives the target of "<number>: text", which then goes
+//                                    to its reply handler as a reply would
 //   send(html, options), edit(id, html, options)
 //
 // In ~/.pinokio/config.json, key "telegram": { token, bot, bot_id, chat_id, chat_name }. That file is
@@ -49,6 +51,7 @@ class Telegram {
   command(name, description, fn) { this.commands.set(name, { description, fn }) }
   button(prefix, fn) { this.buttons.set(prefix, fn) }
   reply(kind, fn) { this.replies.set(kind, fn) }
+  numbered(fn) { this.number = fn }
 
   // ---- settings ---------------------------------------------------------------------------
   config() { return this.kernel.store.get("telegram") || {} }
@@ -186,18 +189,25 @@ class Telegram {
     }
     if (command && this.commands.has(command)) return this.commands.get(command).fn(words.join(" "), message)
     const original = message.reply_to_message
-    if (original && text) {
-      const target = this.targets.get(original.message_id)
-      const fn = target && this.replies.get(target.kind)
-      if (!fn) return this.send("That message belongs to nothing that is still open in Pinokio.", { replyTo: message.message_id })
-      try {
-        await fn(target, text, message)
-      } catch (error) {
-        await this.send(`Not sent: ${escape(error.message)}`, { replyTo: message.message_id })
-      }
-      return
+    if (original && text) return this.deliver(this.targets.get(original.message_id), text, message)
+    const numbered = this.number && text.match(/^\[?(\d{1,6})\]?\s*:\s*(\S[\s\S]*)$/)
+    if (numbered) {
+      const target = this.number(Number(numbered[1]))
+      if (!target) return this.send(`There is no session ${numbered[1]}. /sessions shows what runs.`, { replyTo: message.message_id })
+      return this.deliver(target, numbered[2], message)
     }
     return this.send(this.help())
+  }
+  async deliver(target, text, message) {
+    const fn = target && this.replies.get(target.kind)
+    if (!fn) return this.send("That message belongs to nothing that is still open in Pinokio.", { replyTo: message.message_id })
+    try {
+      await fn(target, text, message)
+    } catch (error) {
+      return this.send(`Not sent: ${escape(error.message)}`, { replyTo: message.message_id })
+    }
+    // a 👍 on the owner's message says it went in
+    this.api("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: [{ type: "emoji", emoji: "👍" }] }).catch(() => {})
   }
   pairWith(chat, code) {
     const open = this.code && Date.now() < this.code.until
@@ -210,7 +220,7 @@ class Telegram {
   }
   help() {
     const lines = [...this.commands].map(([name, { description }]) => `/${name} ${escape(description)}`)
-    return [...lines, "Reply to a message of a session to send it text."].join("\n")
+    return [...lines, "", "Each session has a number, as [1]. Write <code>1: text</code> to send text to session 1, or reply to a message of a session."].join("\n")
   }
 }
 

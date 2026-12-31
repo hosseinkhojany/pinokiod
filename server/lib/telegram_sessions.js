@@ -5,7 +5,7 @@
 //                            the screen, with keys to press; "ended" when such a terminal is gone
 //   /sessions                what runs, each with Watch: that one session is streamed until /unwatch
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
-//                            into the terminal with Enter
+//                            into the terminal with Enter. "2: text" does the same for session [2].
 //   /new                     a project, then Claude, Codex, Gemini, a terminal or the AI Agent in its folder
 //
 // Terminals are looked at every 2 seconds; nothing is added where their output passes.
@@ -83,18 +83,23 @@ function step(seen, shells, now) {
 
 function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, every = setInterval }) {
   const shells = () => (kernel.shell && Array.isArray(kernel.shell.shells) ? kernel.shell.shells : [])
-  // Button data has room for 64 bytes; ids of terminals hold folders. So terminals get small numbers.
-  const refs = new Map()
-  const refOf = (id) => {
-    for (const [ref, value] of refs) if (value === id) return ref
-    refs.set(refs.size + 1, id)
-    return refs.size
+  // Each session the bot names gets a number, from 1 up, never given again: "2: text" goes to [2].
+  // Buttons use it too: their data has room for 64 bytes, and ids of terminals hold folders.
+  // shortcut: in memory, so the numbers start at 1 again when Pinokio restarts; keep them in a file if that matters
+  const numbers = new Map() // number -> { kind: "terminal" | "agent", id }
+  const numberOf = (kind, id) => {
+    for (const [number, target] of numbers) if (target.kind === kind && target.id === id) return number
+    numbers.set(numbers.size + 1, { kind, id })
+    return numbers.size
   }
+  bot.numbered((number) => numbers.get(number))
   const shellOf = (ref) => {
-    const shell = kernel.shell && kernel.shell.get(refs.get(Number(ref)))
+    const target = numbers.get(Number(ref))
+    const shell = target && target.kind === "terminal" && kernel.shell && kernel.shell.get(target.id)
     if (!shell || shell.done) throw new Error("This terminal has ended.")
     return shell
   }
+  const terminalName = (shell) => `[${numberOf("terminal", shell.id)}] ${terminalTitle(shell)}`
   const press = (shell, key) => {
     shell.setUserActive(true) // as keys from a page (socket.js)
     kernel.shell.emit({ id: shell.id, emit: key })
@@ -105,7 +110,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     // Enter apart from the pasted text, a moment later, as a person would press it
     setTimeout(() => press(shell, "\r"), 150)
   }
-  const keyRow = (shell) => [Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${refOf(shell.id)}:${key}` }))]
+  const keyRow = (shell) => [Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` }))]
   const shown = (shell) => `<pre>${escape(screen(shell)) || "(nothing on the screen)"}</pre>`
 
   // shortcut: one watched session at a time; keep a set of them if several are wanted
@@ -127,6 +132,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     const project = (kernel.store.get("projects") || []).find((item) => item.id === session.project_id)
     return [cut(session.title || "AI Agent", 80), project && project.name].filter(Boolean).join(" · ")
   }
+  const agentName = (id) => `[${numberOf("agent", id)}] ${agentTitle(id)}`
   const statuses = new Map() // the last status of each session
   const lastWords = new Map()
   const asked = new Map() // question id -> { session, sent: the promise of the message id }
@@ -137,7 +143,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     if (!on || !told.has(event.type) || !bot.ready()) return
     const target = { kind: "agent", id: live.id }
     if (event.type === "ask" && !event.outcome) {
-      const sent = bot.send(`❓ <b>${escape(agentTitle(live.id))}</b> asks to ${event.kind === "edit" ? "change" : "run"}:\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`, {
+      const sent = bot.send(`❓ <b>${escape(agentName(live.id))}</b> asks to ${event.kind === "edit" ? "change" : "run"}:\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`, {
         target,
         buttons: [[{ text: "Allow", callback_data: `aa:${event.id}:1` }, { text: "Deny", callback_data: `aa:${event.id}:0` }]],
       }).catch(() => null)
@@ -146,13 +152,13 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
       const question = asked.get(event.id)
       if (!question) return
       asked.delete(event.id)
-      question.sent.then((id) => bot.edit(id, `${{ allowed: "✅ Allowed", denied: "⛔ Denied" }[event.outcome] || "Cancelled"}: <b>${escape(agentTitle(live.id))}</b>\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`)).catch(() => {})
+      question.sent.then((id) => bot.edit(id, `${{ allowed: "✅ Allowed", denied: "⛔ Denied" }[event.outcome] || "Cancelled"}: <b>${escape(agentName(live.id))}</b>\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`)).catch(() => {})
     } else if (event.type === "status") {
       const was = statuses.get(live.id)
       statuses.set(live.id, event.status)
       if (event.status === "ready" && ["working", "waiting"].includes(was)) {
         const words = lastWords.get(live.id)
-        bot.send(`✅ <b>${escape(agentTitle(live.id))}</b> finished.${words ? `\n\n${escape(cut(words, SCREEN_CHARS))}` : ""}`, { target }).catch(() => {})
+        bot.send(`✅ <b>${escape(agentName(live.id))}</b> finished.${words ? `\n\n${escape(cut(words, SCREEN_CHARS))}` : ""}`, { target }).catch(() => {})
       }
     } else if (event.type === "message") {
       lastWords.set(live.id, plain(event.html))
@@ -161,7 +167,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
       streamed.add(event.id)
       bot.send(`▸ <code>${escape(cut(event.title, 300))}</code> — ${event.status}`, { target }).catch(() => {})
     } else if (event.type === "error") {
-      bot.send(`⚠️ <b>${escape(agentTitle(live.id))}</b>: ${escape(cut(event.text || "", SCREEN_CHARS))}`, { target }).catch(() => {})
+      bot.send(`⚠️ <b>${escape(agentName(live.id))}</b>: ${escape(cut(event.text || "", SCREEN_CHARS))}`, { target }).catch(() => {})
     }
   })
   bot.button("aa", (rest) => {
@@ -195,8 +201,8 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
   const look = async (now = Date.now()) => {
     if (!bot.ready()) return
     for (const { type: what, shell } of step(seen, shells(), now)) {
-      if (what === "waits") await bot.send(`⏸ <b>${escape(terminalTitle(shell))}</b> waits.\n${shown(shell)}`, { target: { kind: "terminal", id: shell.id }, buttons: keyRow(shell) }).catch(() => {})
-      else await bot.send(`⏹ <b>${escape(terminalTitle(shell))}</b> ended.`).catch(() => {})
+      if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { target: { kind: "terminal", id: shell.id }, buttons: keyRow(shell) }).catch(() => {})
+      else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`).catch(() => {})
     }
     if (watched && watched.kind === "terminal" && now - watched.at >= STREAM) {
       watched.at = now
@@ -205,7 +211,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
       const text = shown(shell)
       if (text !== watched.text && watched.message) {
         watched.text = text
-        await bot.edit(watched.message, `👁 <b>${escape(terminalTitle(shell))}</b>\n${text}`, { buttons: [...keyRow(shell), [unwatch]] }).catch(() => {})
+        await bot.edit(watched.message, `👁 <b>${escape(terminalName(shell))}</b>\n${text}`, { buttons: [...keyRow(shell), [unwatch]] }).catch(() => {})
       }
     }
   }
@@ -218,8 +224,8 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     const open = [...agents.live.values()].filter((live) => (sessionOf(live.id) || {}).title)
     if (!terminals.length && !open.length) return bot.send("Nothing runs in Pinokio now.")
     const rows = [
-      ...terminals.map((shell) => [{ text: `👁 ${cut(terminalTitle(shell), 60)}`, callback_data: `w:t:${refOf(shell.id)}` }]),
-      ...open.map((live) => [{ text: `👁 ${cut(agentTitle(live.id), 60)} (${live.status})`, callback_data: `w:a:${live.id}` }]),
+      ...terminals.map((shell) => [{ text: `👁 ${cut(terminalName(shell), 60)}`, callback_data: `w:t:${numberOf("terminal", shell.id)}` }]),
+      ...open.map((live) => [{ text: `👁 ${cut(agentName(live.id), 60)} (${live.status})`, callback_data: `w:a:${live.id}` }]),
     ]
     return bot.send("Choose a session to watch:", { buttons: rows })
   })
@@ -235,14 +241,15 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
   const watchTerminal = async (shell) => {
     await stopWatching()
     const text = shown(shell)
-    const mine = (watched = { kind: "terminal", id: shell.id, title: terminalTitle(shell), at: Date.now(), text, message: null })
+    const mine = (watched = { kind: "terminal", id: shell.id, title: terminalName(shell), at: Date.now(), text, message: null })
     mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(shell), [unwatch]] })
   }
-  const watchAgent = async (id, what = "Its messages and tools come here. Reply to one to write to it.") => {
+  const watchAgent = async (id, what = "Its messages and tools come here.") => {
     await stopWatching()
-    const mine = (watched = { kind: "agent", id, title: agentTitle(id), message: null })
+    const mine = (watched = { kind: "agent", id, title: agentName(id), message: null })
     streamed.clear()
-    mine.message = await bot.send(`👁 Watching <b>${escape(mine.title)}</b>. ${what}`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
+    const number = numberOf("agent", id)
+    mine.message = await bot.send(`👁 Watching <b>${escape(mine.title)}</b>. ${what} Write <code>${number}: text</code> to write to it, or reply to this message.`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
   }
   bot.button("w", async (rest) => {
     const [kind, id] = [rest.slice(0, 1), rest.slice(2)]
@@ -270,7 +277,8 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     }
     const where = `${escape(kind.label)} in <b>${escape(project.name)}</b>`
     if (!shell) return bot.edit(message, `⚠️ ${where} did not start. Look in Pinokio.`)
-    await bot.edit(message, `▶ ${where} started. Reply to its screen below to type to it.`)
+    const number = numberOf("terminal", shell.id)
+    await bot.edit(message, `▶ ${where} started as <b>[${number}]</b>. Write <code>${number}: text</code> to type to it, or reply to its screen below.`)
     await watchTerminal(shell)
   }
   bot.command("new", "start a session in a project", () => {
@@ -295,7 +303,7 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
       const session = agents.create({ id: project.id, project_id: project.id, path: project.path })
       audit(`started the AI Agent in ${project.name}, on Telegram`)
       await bot.edit(message, `▶ New AI Agent session in <b>${escape(project.name)}</b>.`)
-      await watchAgent(session.id, "Reply to this message with what it should do.")
+      await watchAgent(session.id, "It waits for its first request.")
       return "Started"
     }
     await bot.edit(message, `⏳ Starting ${escape(kind.label)} in <b>${escape(project.name)}</b>…`)
