@@ -60,7 +60,11 @@
             </div>
             <% if (!person) { %><div class="project-sessions" data-project-sessions></div><% } %>
           </section>
-          <iframe class="project-files" title="Files" src="<%= home %>/workspaces/<%= place.id %>/files"></iframe>
+          <%# closed at first: it scrolls by itself, inside a page that scrolls. "lazy" loads it when it is opened %>
+          <details class="task-section project-files-section">
+            <summary class="task-section-title">Files</summary>
+            <iframe class="project-files" title="Files" loading="lazy" src="<%= home %>/workspaces/<%= place.id %>/files"></iframe>
+          </details>
         <% } else { %>
         <section class="task-section">
           <div class="task-section-head">

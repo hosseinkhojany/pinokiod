@@ -1200,7 +1200,7 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
         return "Resumed session"
       }
       // Claude Code writes these as the user: they say nothing about the session
-      if (/^(<|\[Request interrupted|Tool loaded\.|Base directory for this skill:|This session is being continued from)/.test(summary)) {
+      if (/^(<|\[Request interrupted|\[Image: source:|Tool loaded\.|Base directory for this skill:|This session is being continued from)/.test(summary)) {
         return null
       }
       return summary

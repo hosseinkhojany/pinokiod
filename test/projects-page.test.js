@@ -246,6 +246,13 @@ test('the terminals and earlier sessions of a project are listed, and open in th
   assert.deepEqual(page.went, [])
 })
 
+test('the files are closed until somebody opens them', async () => {
+  const { document } = new JSDOM(await project()).window
+  const files = document.querySelector('iframe.project-files')
+  assert.equal(files.closest('details').open, false)
+  assert.equal(files.getAttribute('loading'), 'lazy')
+})
+
 test('Remove asks first', async (t) => {
   const no = await run(t, await project({ missing: true }), { confirm: false })
   no.$('[data-project-remove]').click()

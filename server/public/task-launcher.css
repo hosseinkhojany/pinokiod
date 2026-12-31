@@ -3456,5 +3456,8 @@ body.dark.main-sidebar-page.connect-page.task-launcher-page::before {
 }
 
 /* long names are cut, they do not make the page wider */
-.project-sessions { max-height: 40vh; overflow-y: auto; contain: inline-size; }
-.project-files { display: block; width: 100%; height: 70vh; min-height: 420px; border: 1px solid var(--task-border); border-radius: 12px; }
+.project-sessions { contain: inline-size; }
+/* above the titles of the lists in a section */
+[data-project-api] .task-section-title { font-size: 18px; }
+.project-files-section > summary { cursor: pointer; }
+.project-files { display: block; width: 100%; margin-top: 12px; height: 70vh; min-height: 420px; border: 1px solid var(--task-border); border-radius: 12px; }

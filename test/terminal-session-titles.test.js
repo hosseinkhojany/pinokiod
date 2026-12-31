@@ -17,7 +17,7 @@ test('a session has its own title, else the last thing the user asked, also in a
   const save = (id, records) => fs.writeFileSync(path.join(folder, `${id}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(''))
   save('titled', [said('titled', 1, 'hello'), { type: 'ai-title', aiTitle: 'Fix the login', sessionId: 'titled' }, said('titled', 2, 'thanks')])
   save('asked', [
-    said('asked', 3, 'add a button'),
+    said('asked', 3, [{ type: 'text', text: 'add a button' }, { type: 'text', text: '[Image: source: 1.png]' }]),
     said('asked', 4, '<system-reminder>not the user</system-reminder>'),
     said('asked', 5, [{ type: 'text', text: '[Request interrupted by user]' }]),
     said('asked', 6, 'a skill', { isMeta: true }),

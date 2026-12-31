@@ -1,17 +1,18 @@
 /* The list of terminal sessions of a folder (shell-sessions.js), wherever it is shown */
-.sessions-title { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; opacity: 0.65; }
+.sessions-title { margin: 0; padding: 14px 10px 6px; font-size: 15px; line-height: 1.2; font-weight: 700; }
 .sessions-empty { padding: 4px 10px 8px; font-size: 13px; opacity: 0.65; }
 .sessions-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
-  padding: 7px 10px; border-radius: 6px; color: inherit; text-decoration: none; font-size: 13px;
+  padding: 10px; color: inherit; text-decoration: none; font-size: 13px;
 }
+.sessions-row + .sessions-row, .sessions-more { border-top: 1px solid rgba(127, 127, 127, 0.28); }
 .sessions-row:hover, .sessions-row:focus-visible, .sessions-more:hover { background: rgba(127, 127, 127, 0.18); }
 .sessions-row[data-current="true"] { font-weight: 600; }
 .sessions-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sessions-last { overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; opacity: 0.65; }
 .sessions-meta { flex: none; font-size: 11px; opacity: 0.65; }
 .sessions-more {
-  width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent;
+  width: 100%; padding: 10px; border-width: 1px 0 0; background: transparent;
   color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
 

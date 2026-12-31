@@ -90,8 +90,8 @@
       });
       return node;
     };
-    const line = (className, text) => {
-      const node = document.createElement('div');
+    const line = (className, text, tag = 'div') => {
+      const node = document.createElement(tag);
       node.className = className;
       node.textContent = text;
       return node;
@@ -100,7 +100,7 @@
     function draw() {
       const names = new Map((earlier || []).map((item) => [item.uri, item.name]));
       const running = new Set(shells.map((shell) => agentOf(shell.id)));
-      const nodes = [line('sessions-title', 'Running')];
+      const nodes = [line('sessions-title', 'Running', 'h3')];
       if (!shells.length) nodes.push(line('sessions-empty', 'No terminal is running.'));
       shells.forEach((shell) => {
         const here = shell.id === current;
@@ -111,7 +111,7 @@
           picked: { href: hrefOf(shell.id), label: 'Shell', said: names.get(agentOf(shell.id)) || '', running: true },
         }));
       });
-      nodes.push(line('sessions-title', 'Previous'));
+      nodes.push(line('sessions-title', 'Previous', 'h3'));
       const past = (earlier || []).filter((item) => !running.has(item.uri));
       if (failed) nodes.push(line('sessions-empty', "Couldn't read the previous sessions."));
       else if (!earlier) nodes.push(line('sessions-empty', 'Loading…'));
