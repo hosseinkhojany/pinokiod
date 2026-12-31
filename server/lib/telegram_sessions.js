@@ -12,8 +12,8 @@ const path = require("path")
 const escape = require("escape-html")
 
 const TICK = 2000
-const QUIET = 5000 // no new output for this long: it waits
-const WORK = 10_000 // the output after the last key ran this long: not only the echo of typing
+const QUIET = 3000 // no new output for this long: it waits (a page calls a terminal idle after 3 s too)
+const WORK = 2000 // the output after the last key ran this long: not only the echo of typing, as tab-idle-notifier.js
 const STREAM = 3000
 const SCREEN_LINES = 25
 const SCREEN_CHARS = 3500 // a message has at most 4096
@@ -110,6 +110,14 @@ function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setIn
   // shortcut: one watched session at a time; keep a set of them if several are wanted
   let watched = null
   const unwatch = { text: "Stop watching", callback_data: "uw:" }
+  // The stream message loses its buttons and says so: a toast alone leaves it looking live
+  const stopWatching = async () => {
+    const was = watched
+    watched = null
+    if (!was || !was.message) return
+    const head = `⏹ Stopped watching <b>${escape(was.title)}</b>`
+    await bot.edit(was.message, was.kind === "terminal" ? `${head}\n${was.text}` : `${head}.`).catch(() => {})
+  }
 
   // ---- AI Agent ---------------------------------------------------------------------------------
   const sessionOf = (id) => agents.saved().find((item) => item.id === id)
@@ -192,10 +200,7 @@ function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setIn
     if (watched && watched.kind === "terminal" && now - watched.at >= STREAM) {
       watched.at = now
       const shell = kernel.shell.get(watched.id)
-      if (!shell || shell.done) {
-        watched = null
-        return
-      }
+      if (!shell || shell.done) return stopWatching()
       const text = shown(shell)
       if (text !== watched.text && watched.message) {
         watched.text = text
@@ -217,12 +222,13 @@ function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setIn
     ]
     return bot.send("Choose a session to watch:", { buttons: rows })
   })
-  bot.command("unwatch", "stop watching a session", () => {
-    watched = null
-    return bot.send("Stopped watching.")
+  bot.command("unwatch", "stop watching a session", async () => {
+    const was = watched
+    await stopWatching()
+    return bot.send(was ? "Stopped watching." : "No session is watched.")
   })
-  bot.button("uw", () => {
-    watched = null
+  bot.button("uw", async () => {
+    await stopWatching()
     return "Stopped watching"
   })
   bot.button("w", async (rest) => {
@@ -230,15 +236,16 @@ function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setIn
     if (kind === "t") {
       const shell = shellOf(id)
       const text = shown(shell)
-      watched = { kind: "terminal", id: shell.id, at: Date.now(), text, message: null }
-      const mine = watched
-      mine.message = await bot.send(`👁 <b>${escape(terminalTitle(shell))}</b>\n${text}`, { target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(shell), [unwatch]] })
+      await stopWatching()
+      const mine = (watched = { kind: "terminal", id: shell.id, title: terminalTitle(shell), at: Date.now(), text, message: null })
+      mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(shell), [unwatch]] })
       return "Watching"
     }
     if (!agents.live.has(id) || !sessionOf(id)) return "This session is gone."
-    watched = { kind: "agent", id }
+    await stopWatching()
+    const mine = (watched = { kind: "agent", id, title: agentTitle(id), message: null })
     streamed.clear()
-    await bot.send(`👁 Watching <b>${escape(agentTitle(id))}</b>. Its messages and tools come here. Reply to one to write to it.`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
+    mine.message = await bot.send(`👁 Watching <b>${escape(mine.title)}</b>. Its messages and tools come here. Reply to one to write to it.`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
     return "Watching"
   })
 

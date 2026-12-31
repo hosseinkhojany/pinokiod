@@ -154,11 +154,15 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   shell.lastUserInputAt = 2000
   shell.monitor = 'typed'
   await look(2000)
-  await look(8000) // only the echo of the keys: no news
-  shell.monitor = 'working'
-  await look(14_000)
+  await look(6000) // only the echo of the keys: no news
+  shell.lastUserInputAt = 7000 // Enter
+  shell.monitor = 'test'
+  await look(7000)
+  shell.monitor = 'working' // a short answer, as to "test"
+  await look(9600)
+  await look(11_000)
   assert.equal(sent().length, 0)
-  await look(20_000)
+  await look(13_000)
   await look(30_000)
   assert.equal(sent().length, 1)
   const waits = sent()[0].body
@@ -198,10 +202,15 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
   await look(Date.now() + 5000)
   const edit = calls.filter((call) => call.method === 'editMessageText').at(-1)
   assert.match(edit.body.text, /Running npm test…/)
-  await bot.handle(says(OWNER, '/unwatch'))
+  await bot.handle(presses('uw:'))
+  const stopped = calls.filter((call) => call.method === 'editMessageText').at(-1).body
+  assert.match(stopped.text, /^⏹ Stopped watching <b>claude · shop<\/b>\n<pre>\$ claude\nRunning npm test…/)
+  assert.deepEqual(stopped.reply_markup.inline_keyboard, []) // no buttons left that look live
   rows[1] = 'Done'
   await look(Date.now() + 10_000)
-  assert.equal(calls.filter((call) => call.method === 'editMessageText').length, 1)
+  assert.equal(calls.filter((call) => call.method === 'editMessageText').length, 2)
+  await bot.handle(says(OWNER, '/unwatch'))
+  assert.equal(sent().at(-1).body.text, 'No session is watched.')
 })
 
 // ---- the page ---------------------------------------------------------------------------------------
