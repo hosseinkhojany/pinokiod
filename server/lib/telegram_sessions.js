@@ -6,7 +6,8 @@
 //
 //   AI Agent (agents.js)     a question with Allow and Deny; "finished" with the agent's last words; errors
 //   Terminals (kernel.shell) "waits" when the output stops after a person typed and it worked a while:
-//                            the screen, with keys to press; "ended" when such a terminal is gone
+//                            the screen, with keys to press and End session; "ended" when such a
+//                            terminal is gone
 //   /sessions                what runs, each with Watch: that one session is streamed until /unwatch
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
 //                            into the terminal with Enter. "2: text" does the same for session [2].
@@ -25,8 +26,8 @@ const WORK = 2000 // the output after the last key ran this long: not only the e
 const STREAM = 3000
 const SCREEN_LINES = 25
 const SCREEN_CHARS = 3500 // a message has at most 4096
-const KEYS = { 1: "1", 2: "2", 3: "3", enter: "\r", esc: "\x1b" }
-const KEY_NAMES = { 1: "1", 2: "2", 3: "3", enter: "Enter", esc: "Esc" }
+const KEYS = { 1: "1", 2: "2", 3: "3", 4: "4", enter: "\r", esc: "\x1b" }
+const KEY_NAMES = { 1: "1", 2: "2", 3: "3", 4: "4", enter: "Enter", esc: "Esc" }
 
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value)
 // The text of the html the agent's message was made into (agents.js)
@@ -140,7 +141,10 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     return api.buildAttachmentPayload(saved, { shellInstance: shell })
   }
   // none for those who can only look
-  const keyRow = (user, shell) => (may(user, { kind: "terminal", id: shell.id }, true) ? [Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` }))] : [])
+  const keyRows = (user, shell) => (may(user, { kind: "terminal", id: shell.id }, true) ? [
+    Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` })),
+    [{ text: "⏹ End session", callback_data: `te:${numberOf("terminal", shell.id)}` }],
+  ] : [])
   const shown = (shell) => `<pre>${escape(screen(shell)) || "(nothing on the screen)"}</pre>`
 
   // shortcut: one watched session at a time for each user; keep a set of them if several are wanted
@@ -245,6 +249,28 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     press(shell, KEYS[key])
     return `Pressed ${KEY_NAMES[key]}`
   })
+  // Ends the terminal with all that runs in it. Asks first: the button is close to the keys
+  bot.button("te", async (rest, user, pressed) => {
+    const { chat } = user
+    const [ref, yes] = rest.split(":")
+    const shell = shellOf(user, ref, true)
+    const name = `<b>${escape(terminalName(shell))}</b>`
+    if (!yes) {
+      await bot.send(`End ${name}? All that runs in it stops.`, { chat, buttons: [[{ text: "End session", callback_data: `te:${ref}:1` }, { text: "Cancel", callback_data: `te:${ref}:0` }]] })
+      return ""
+    }
+    const message = pressed.message.message_id
+    if (yes !== "1") {
+      await bot.edit(message, `${name} goes on.`, { chat })
+      return ""
+    }
+    use(user, "terminal", shell.id)
+    shell.setUserActive(true) // look() tells of the end of terminals a person used
+    kernel.shell.kill({ id: shell.id })
+    audit(user, `ended the terminal ${terminalTitle(shell)}`)
+    await bot.edit(message, `Ending ${name}…`, { chat })
+    return "Ending"
+  })
   bot.reply("terminal", async (target, text, user, files) => {
     const shell = terminalOf(user, target.id, true)
     use(user, "terminal", shell.id)
@@ -256,7 +282,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     if (!bot.ready()) return
     for (const { type: what, shell } of step(seen, shells(), now)) {
       for (const user of hearersOf("terminal", shell.id)) {
-        if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRow(user, shell) }).catch(() => {})
+        if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
       }
     }
@@ -273,7 +299,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       const text = shown(shell)
       if (text !== mine.text && mine.message) {
         mine.text = text
-        await bot.edit(mine.message, `👁 <b>${escape(terminalName(shell))}</b>\n${text}`, { chat, buttons: [...keyRow(user, shell), [unwatch]] }).catch(() => {})
+        await bot.edit(mine.message, `👁 <b>${escape(terminalName(shell))}</b>\n${text}`, { chat, buttons: [...keyRows(user, shell), [unwatch]] }).catch(() => {})
       }
     }
   }
@@ -307,7 +333,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     const text = shown(shell)
     const mine = { kind: "terminal", id: shell.id, title: terminalName(shell), at: Date.now(), text, message: null }
     watched.set(chat, mine)
-    mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { chat, target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(user, shell), [unwatch]] })
+    mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { chat, target: { kind: "terminal", id: shell.id }, buttons: [...keyRows(user, shell), [unwatch]] })
   }
   const watchAgent = async ({ chat }, id, what = "Its messages and tools come here.") => {
     await stopWatching(chat)

@@ -131,6 +131,10 @@ function sessions(t) {
     setUserActive() { this.lastUserInputAt = Date.now() },
   }
   all.kernel.shell = { shells: [shell], get: (id) => all.kernel.shell.shells.find((item) => item.id === id) || null, emit: (params) => emitted.push(params) }
+  all.kernel.shell.kill = ({ id }) => {
+    all.kernel.shell.get(id).done = true
+    all.kernel.shell.shells = all.kernel.shell.shells.filter((item) => item.id !== id)
+  }
   const starts = []
   const terminals = {
     providers: () => [{ key: 'claude', label: 'Claude' }, { key: 'codex', label: 'Codex' }],
@@ -195,7 +199,7 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   assert.equal(sent().length, 1)
   const waits = sent()[0].body
   assert.match(waits.text, /claude · shop<\/b> waits\.\n<pre>\$ claude\nDo you want to run npm test\?\n1\. Yes  2\. No<\/pre>/)
-  assert.deepEqual(waits.reply_markup.inline_keyboard[0].map((button) => button.text), ['1', '2', '3', 'Enter', 'Esc'])
+  assert.deepEqual(waits.reply_markup.inline_keyboard[0].map((button) => button.text), ['1', '2', '3', '4', 'Enter', 'Esc'])
 
   await bot.handle(presses(waits.reply_markup.inline_keyboard[0][0].callback_data))
   await bot.handle(says(OWNER, 'yes please', { reply_to_message: { message_id: sent()[0].result.message_id } }))
@@ -239,6 +243,34 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
   assert.equal(calls.filter((call) => call.method === 'editMessageText').length, 2)
   await bot.handle(says(OWNER, '/unwatch'))
   assert.equal(sent().at(-1).body.text, 'No session is watched.')
+})
+
+test('End session asks first, then ends the terminal, and everybody who hears of it is told', async (t) => {
+  const { bot, sent, calls, emitted, shells, kernel, look, people, to } = several(t)
+  await look(1000)
+  await bot.handle(says(OWNER, '/sessions'))
+  await bot.handle(presses('w:t:1', ADA))
+  const keys = sent().at(-1).body.reply_markup.inline_keyboard.map((row) => row.map((button) => button.callback_data))
+  assert.deepEqual(keys.slice(1), [['te:1'], ['uw:']])
+  await bot.handle(presses('tk:1:4', ADA))
+  assert.deepEqual(emitted.map((item) => item.emit), ['4'])
+
+  await bot.handle(presses('te:1', ADA))
+  assert.match(sent().at(-1).body.text, /^End <b>\[1\] shop-terminal .*<\/b>\? All that runs in it stops\.$/)
+  assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard[0].map((button) => button.callback_data), ['te:1:1', 'te:1:0'])
+  await bot.handle(presses('te:1:0', ADA))
+  for (const data of ['te:2', 'te:2:1']) await bot.handle(presses(data, ADA)) // the terminal of bank
+  for (const data of ['te:3', 'te:3:1']) await bot.handle(presses(data, BEN)) // a viewer
+  assert.equal(kernel.shell.shells.length, 3)
+
+  await bot.handle(presses('te:1:1', ADA))
+  assert.deepEqual(kernel.shell.shells, shells.slice(1))
+  assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^Ending <b>\[1\] shop-terminal/)
+  assert.match(people.recent(1)[0].what, /^ended the terminal shop-terminal .*, on Telegram$/)
+  await look(Date.now() + 5000)
+  for (const chat of [OWNER, ADA]) assert.match(to(chat).at(-1).text, /^⏹ <b>\[1\] shop-terminal .*<\/b> ended\.$/)
+  await bot.handle(presses('te:1:1', ADA)) // pressed twice
+  assert.equal(calls.at(-1).body.text, 'This terminal has ended.')
 })
 
 test('/new starts a coding agent in a terminal of a project and watches it, or an AI Agent session', async (t) => {
