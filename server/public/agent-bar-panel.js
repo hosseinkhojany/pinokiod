@@ -151,6 +151,13 @@
   // (where it was put and how big, once it has been moved or resized by hand).
   let tabs = read(STORE_TABS, []);
   if (!Array.isArray(tabs)) tabs = [];
+  // On the page of a project only the windows and tabs of that project show. The
+  // others wait in `parked`, saved as they were, and come back on any other page.
+  const projectPage = document.querySelector('[data-project-path]');
+  const SCOPE = projectPage ? String(projectPage.dataset.projectPath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : '';
+  const inScope = (tab) => String(tab.rootPath || '').toLowerCase() === SCOPE;
+  const parked = SCOPE ? tabs.filter((tab) => !inScope(tab)) : [];
+  if (SCOPE) tabs = tabs.filter(inScope);
   const MAX_OPEN = 4;
   const wins = new Map(); // key -> { key, element, part, session, frames, embedTimer, watchedDocs, awaiting }
   let frontKey = '';
@@ -161,7 +168,8 @@
     return Boolean(tab && tab.open);
   };
   const openTabs = () => tabs.filter((tab) => tab.open);
-  const saveTabs = () => write(STORE_TABS, tabs);
+  // (a parked session opened from the list of running ones is in `tabs` now)
+  const saveTabs = () => write(STORE_TABS, tabs.concat(parked.filter((tab) => !tabOf(tab.key))));
   // On a phone a window covers the whole page, so one that came back on a new
   // page would hide that anything changed. There it steps aside to its tab and
   // the new page shows. Loading the same page again brings it back as it was.
