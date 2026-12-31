@@ -14,6 +14,8 @@
     <link href="/electron.css" rel="stylesheet"/>
   <% } %>
   <style>
+    /* above the titles of the lists in a section, as on the page of a project */
+    .task-section-title { font-size: 18px }
     .project-folders { border: 1px solid var(--task-border-strong); border-radius: 10px; overflow: hidden }
     .project-folders-path { padding: 8px 10px; border-bottom: 1px solid var(--task-border); color: var(--task-muted); font-size: 12px; overflow-wrap: anywhere }
     .project-folders-items { height: min(280px, 38vh); overflow: auto; overscroll-behavior: contain; padding: 4px }
@@ -26,6 +28,8 @@
     @media (max-width: 720px) {
       .task-tool-sheet-layer { padding-top: 58px }
       .task-tool-sheet { max-height: calc(100vh - 70px) }
+      /* the buttons of an app go below its name */
+      [data-app] { grid-template-columns: minmax(0, 1fr) }
     }
   </style>
 </head>
@@ -36,8 +40,8 @@
   <section class="task-shell">
     <header class="task-shell-header">
       <div class="task-shell-header-main">
-        <h1 class="task-title">Projects</h1>
-        <p class="task-description"><%= person ? "The projects you were given." : "Source folders on this computer. Adding one never runs or changes anything in it." %></p>
+        <h1 class="task-title"><%= person ? "Projects and apps" : "Projects" %></h1>
+        <p class="task-description"><%= person ? "What you were given on this Pinokio." : "Source folders on this computer. Adding one never runs or changes anything in it." %></p>
       </div>
       <% if (!person) { %>
       <div class="task-header-actions">
@@ -50,6 +54,7 @@
     </header>
     <div class="task-shell-body">
       <section class="task-section">
+        <% if (person) { %><div class="task-section-head"><h2 class="task-section-title">Projects</h2></div><% } %>
         <% if (!items.length) { %>
           <div class="task-empty-state">
             <p class="task-empty-copy"><%= person ? "No projects yet. Ask the owner of this Pinokio for one." : "No projects yet. Open a folder or clone a Git repository to start." %></p>
@@ -72,6 +77,34 @@
           </div>
         <% } %>
       </section>
+      <% if (person) { %>
+      <section class="task-section">
+        <div class="task-section-head"><h2 class="task-section-title">My Apps</h2></div>
+        <% if (!apps.length) { %>
+          <div class="task-empty-state">
+            <p class="task-empty-copy">No apps yet. Ask the owner of this Pinokio for one.</p>
+          </div>
+        <% } else { %>
+          <div class="task-list">
+            <%# given-apps.js fills in the state and the buttons, and keeps them right %>
+            <% apps.forEach((app) => { %>
+              <div class="task-list-item" data-app="<%= JSON.stringify(app) %>" <%= person.role === "developer" ? "data-app-run" : "" %>>
+                <div class="task-list-copy">
+                  <div class="task-list-title-row">
+                    <div class="task-list-title"><%= app.name %></div>
+                    <span class="task-badge" role="status" data-app-state></span>
+                  </div>
+                  <% if (app.description) { %><p class="task-list-meta"><%= app.description %></p><% } %>
+                  <p class="task-list-status" role="status" data-app-note></p>
+                  <div class="task-status error" role="alert" data-app-error hidden></div>
+                </div>
+                <div class="task-actions" data-app-actions></div>
+              </div>
+            <% }) %>
+          </div>
+        <% } %>
+      </section>
+      <% } %>
     </div>
   </section>
   </div>
@@ -138,6 +171,9 @@
   <% if (!person) { %>
   <%- include('partials/app_common_scripts') %>
   <script src="/projects.js"></script>
+  <% } else { %>
+  <script src="/busy.js"></script>
+  <script src="/given-apps.js"></script>
   <% } %>
 </body>
 </html>

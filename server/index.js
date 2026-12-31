@@ -1142,6 +1142,38 @@ class Server {
     }
     return { status: 200, body: { action: "stopped" } }
   }
+  // ---- the apps a developer or viewer was given (server/routes/projects.js) ----
+  // `source` is the address their device used (req.$source). The url is the one that works from
+  // there: "" while the app has no page, or none that another device can reach.
+  async describeGivenApp(id, source) {
+    if (!(await this.anywhereAppDir(id))) return { id, name: id, missing: true }
+    const meta = await this.kernel.api.meta(id).catch(() => null)
+    const [running] = await this.collectHomeServerApps([{ id, meta }])
+    const link = { href: running ? running.ready_url : "" }
+    const ready = isWebUrl(link.href)
+    if (ready) {
+      if (this.kernel.anywhere) await this.kernel.anywhere.rewriteMenu(source.host, [link])
+      Util.rewrite_localhost(this.kernel, link, source)
+    }
+    return {
+      id,
+      name: String((meta && meta.title) || id),
+      description: String((meta && meta.description) || ""),
+      missing: false,
+      running: !!running,
+      ready,
+      url: ready && !this.appRegistry.isLoopbackHostname(new URL(link.href).hostname) ? link.href : "",
+    }
+  }
+  async startGivenApp(id, href) {
+    const { status, body } = await this.composeAnywhereLaunch({ id, href })
+    if (status !== 200) throw Object.assign(new Error(body.error), { status })
+    return body.action === "menu" ? { menu: body.menu.filter((item) => !isWebUrl(item.href)) } : { url: body.url || "" }
+  }
+  async stopGivenApp(id) {
+    const { status, body } = await this.composeAnywhereStop({ id })
+    if (status !== 200) throw Object.assign(new Error(body.error), { status })
+  }
   async composeAnywhereStatus({ light } = {}) {
     const anywhere = this.kernel ? this.kernel.anywhere : null
     if (!anywhere) {
@@ -12671,6 +12703,11 @@ class Server {
     })
     registerProjectRoutes(this.app, {
       kernel: this.kernel,
+      apps: {
+        describe: (id, source) => this.describeGivenApp(id, source),
+        start: (id, href) => this.startGivenApp(id, href),
+        stop: (id) => this.stopGivenApp(id)
+      },
       audit: (req, what) => this.access.audit(req, what),
       getPageContext: (req) => ({ theme: this.theme, agent: req.agent })
     })

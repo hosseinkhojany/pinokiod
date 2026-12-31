@@ -1,8 +1,9 @@
 // People: who else may use this Pinokio, and what they may do.
 //
 //   admin       everything, like the owner of this computer
-//   developer   the projects they were given: files, commands, terminals and workspaces
-//   viewer      the same projects, to look at
+//   developer   the projects they were given: files, commands, terminals and workspaces;
+//               the apps of My Apps they were given: start, stop and open
+//   viewer      the same projects, to look at, and the same apps, to open while they run
 //
 // An admin is let through to all of Pinokio (access.js). For the others nothing is open but what
 // may() and socketRequest() name, whatever pages or calls Pinokio gets later.
@@ -18,6 +19,7 @@ const ROLES = ["admin", "developer", "viewer"]
 const AUDIT_LIMIT = 1024 * 1024
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 const PROJECT_PATH = new RegExp(`^/projects/(${UUID})(?:/workspaces(?:/${UUID}(?:/(?:status|start|stop|delete|files))?)?)?$`)
+const APP_PATH = /^\/projects\/apps\/([^/]+)\/(status|start|stop)$/
 // The calls of the file editor. Which folder they are for is checked where they are answered: see folder()
 const FILE_CALLS = new Set(["GET /api/files/list", "GET /api/files/read", "GET /api/files/search", "POST /api/files/save", "POST /api/files/delete", "POST /api/files/rename"])
 const SHELL_PATH = new RegExp(`^/shell/workspace-(${UUID})(-terminal)?$`)
@@ -49,13 +51,22 @@ class People {
     this.changed(id)
   }
   // What a form sends, checked
-  read({ name, role, projects } = {}, id) {
+  read({ name, role, projects, apps } = {}, id) {
     const clean = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : ""
     if (!clean || clean.length > 60) throw fail(400, "Enter a name of up to 60 characters.")
     if (clean.toLowerCase() === "super admin" || this.list().some((item) => item.id !== id && item.name.toLowerCase() === clean.toLowerCase())) throw fail(409, `${clean} is on the list already.`)
     if (!ROLES.includes(role)) throw fail(400, "Choose a role.")
     const known = (this.kernel.store.get("projects") || []).map((project) => project.id)
-    return { name: clean, role, projects: known.filter((project) => Array.isArray(projects) && projects.includes(project)) }
+    return {
+      name: clean,
+      role,
+      projects: known.filter((project) => Array.isArray(projects) && projects.includes(project)),
+      apps: this.appNames().filter((app) => Array.isArray(apps) && apps.includes(app)),
+    }
+  }
+  // An app has no id but the name of its folder
+  appNames() {
+    try { return fs.readdirSync(this.kernel.path("api")) } catch (_) { return [] }
   }
   add(input) {
     const person = { id: crypto.randomUUID(), ...this.read(input), ...this.newCode(), created_at: new Date().toISOString() }
@@ -83,6 +94,10 @@ class People {
   has(person, projectId) {
     return person.projects.includes(projectId)
   }
+  // Whoever was added before apps could be given has no list of them
+  hasApp(person, app) {
+    return (person.apps || []).includes(app)
+  }
   // A workspace, or a project itself, by its id
   workspace(person, id) {
     const workspace = this.places().find((item) => item.id === id)
@@ -105,6 +120,12 @@ class People {
     if (FILE_CALLS.has(`${method} ${url}`)) return person.role === "developer"
     const shell = SHELL_PATH.exec(url)
     if (shell) return method === "GET" && !!this.workspace(person, shell[1]) && (!shell[2] || person.role === "developer")
+    const app = APP_PATH.exec(url)
+    if (app) {
+      let name
+      try { name = decodeURIComponent(app[1]) } catch (_) { return false }
+      return this.hasApp(person, name) && (app[2] === "status" ? method === "GET" : method === "POST" && person.role === "developer")
+    }
     const project = PROJECT_PATH.exec(url)
     if (!project || !this.has(person, project[1])) return false
     if (person.role === "developer") return method === "GET" || method === "POST"

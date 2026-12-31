@@ -1,9 +1,9 @@
 // People (server/lib/people.js): the page where the owner and admins decide who may use Pinokio.
 //
 //   GET  /people
-//   POST /people                 { name, role, projects }  -> { ok, person }
+//   POST /people                 { name, role, projects, apps }  -> { ok, person }
 //   POST /people/super-admin/code  { code }                -> { ok }
-//   POST /people/:id             { name, role, projects }  -> { ok, person }
+//   POST /people/:id             { name, role, projects, apps }  -> { ok, person }
 //   POST /people/:id/new-code    signs the person out      -> { ok, person }
 //   POST /people/:id/remove
 //
@@ -18,16 +18,21 @@ module.exports = function registerPeopleRoutes(app, { kernel, access, getPageCon
     try {
       const person = action(req)
       access.audit(req, what(person))
-      res.json({ ok: true, person: { id: person.id, name: person.name, role: person.role, projects: person.projects } })
+      res.json({ ok: true, person: { id: person.id, name: person.name, role: person.role, projects: person.projects, apps: person.apps || [] } })
     } catch (error) {
       res.status(error.status || 500).json({ ok: false, error: error.message })
     }
   }
   router.use(Access.ownPagesOnly)
 
-  router.get("/", (req, res) => {
-    const list = people.list().map((person) => ({ ...person, code: Access.readable(person.code) }))
-    res.render("people", { ...getPageContext(req), code: access.isSuperAdmin(req) ? access.code() : "", people: list, projects: kernel.store.get("projects") || [], recent: people.recent() })
+  router.get("/", async (req, res, next) => {
+    try {
+      const list = people.list().map((person) => ({ ...person, apps: person.apps || [], code: Access.readable(person.code) }))
+      const apps = (await kernel.api.listApps()).map(({ id, title }) => ({ id, name: String(title || id) }))
+      res.render("people", { ...getPageContext(req), code: access.isSuperAdmin(req) ? access.code() : "", people: list, projects: kernel.store.get("projects") || [], apps, recent: people.recent() })
+    } catch (error) {
+      next(error)
+    }
   })
   router.post("/super-admin/code", (req, res) => {
     if (!access.isSuperAdmin(req)) return res.status(403).json({ ok: false, error: "Only the super admin can change this code." })
@@ -42,7 +47,7 @@ module.exports = function registerPeopleRoutes(app, { kernel, access, getPageCon
     }
   })
   const names = (person) => (kernel.store.get("projects") || []).filter((project) => person.projects.includes(project.id)).map((project) => project.name)
-  const rights = (person) => `${person.name}, ${person.role} of ${person.role === "admin" ? "everything" : names(person).join(", ") || "no projects"}`
+  const rights = (person) => `${person.name}, ${person.role} of ${person.role === "admin" ? "everything" : [...names(person), ...person.apps.map((app) => `the app ${app}`)].join(", ") || "nothing"}`
   router.post("/", json((req) => people.add(req.body), (person) => `added ${rights(person)}`))
   router.post("/:id", json((req) => people.update(req.params.id, req.body), (person) => `changed ${rights(person)}`))
   router.post("/:id/new-code", json((req) => people.renew(req.params.id), (person) => `gave ${person.name} a new code`))

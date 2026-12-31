@@ -29,7 +29,9 @@ async function setup(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const store = Object.assign(Object.create(Store.prototype), { root })
   fs.writeFileSync(path.join(root, 'config.json'), '{}')
-  const kernel = { homedir: root, path: (...parts) => path.join(root, ...parts), store, peer: { peer_active: true }, shell: { shells: [], isPathWithin: Shells.prototype.isPathWithin } }
+  for (const app of ['notes', 'my paint', 'workspaces']) fs.mkdirSync(path.join(root, 'api', app), { recursive: true })
+  const listApps = async () => fs.readdirSync(path.join(root, 'api')).map((id) => ({ id, title: id === 'notes' ? 'Notes <b>App</b>' : '' }))
+  const kernel = { homedir: root, api: { listApps }, path: (...parts) => path.join(root, ...parts), store, peer: { peer_active: true }, shell: { shells: [], isPathWithin: Shells.prototype.isPathWithin } }
   const access = new Access({ kernel })
   const closed = []
   access.people.changed = (id) => closed.push(id)
@@ -51,7 +53,13 @@ async function setup(t) {
   app.use(access.routes())
   app.use(express.json())
   const getPageContext = () => ({ theme: 'light', agent: 'web' })
-  registerProjectRoutes(app, { kernel, projects, workspaces, getPageContext, audit: (req, what) => access.audit(req, what) })
+  const ran = []
+  const apps = {
+    describe: async (id) => ({ id, name: id, description: '', missing: false, running: false, ready: false, url: '' }),
+    start: async (id, href) => { if (!href) return { menu: [{ text: 'Go', href: 'go.js' }] }; ran.push(`start ${id} ${href}`); return { url: '' } },
+    stop: async (id) => { ran.push(`stop ${id}`) },
+  }
+  registerProjectRoutes(app, { kernel, apps, projects, workspaces, getPageContext, audit: (req, what) => access.audit(req, what) })
   registerPeopleRoutes(app, { kernel, access, getPageContext })
   registerFileRoutes(app, {
     kernel, audit: (req, what) => access.audit(req, what), projectFolder: (person, folder) => access.people.folder(person, folder),
@@ -77,7 +85,7 @@ async function setup(t) {
     req.on('error', reject)
     req.end(text)
   })
-  return { ...all, ask }
+  return { ...all, ask, ran }
 }
 const add = (all, role, name = role, projects = [all.shop.id]) => all.people.add({ name, role, projects })
 
@@ -167,7 +175,7 @@ test('the super admin is built in, with a code that stays until the owner change
 // ---- what is open ----------------------------------------------------------------
 test('nothing of Pinokio is open to a developer or viewer but the named addresses', async (t) => {
   const all = await setup(t)
-  const [dev, viewer] = [add(all, 'developer'), add(all, 'viewer')]
+  const [dev, viewer] = [all.people.add({ name: 'developer', role: 'developer', projects: [all.shop.id], apps: ['notes'] }), add(all, 'viewer')]
   // every route of the server, with a real id where one is expected
   const files = ['index.js', ...fs.readdirSync(path.join(serverRoot, 'routes')).map((name) => `routes/${name}`), 'lib/agent_jobs.js', 'lib/brain.js']
   const routes = files.flatMap((file) => [...read(file).matchAll(/^(?!\s*\/\/).*?\b(?:app|router)\.(get|post|put|delete|use|all)\(\s*(["'`])(\/[^"'`]*)\2/gm)]
@@ -176,7 +184,7 @@ test('nothing of Pinokio is open to a developer or viewer but the named addresse
   const open = new Set()
   for (const [method, url] of routes) {
     for (const id of [all.shop.id, all.open.id, `workspace-${all.open.id}`, 'x']) {
-      const real = url.replace(':workspace', all.open.id).replace(/:\w+/g, id).replace(/\*/g, 'x')
+      const real = url.replace(':workspace', all.open.id).replace(':app', 'notes').replace(/:\w+/g, id).replace(/\*/g, 'x')
       for (const verb of ['use', 'all'].includes(method) ? ['GET', 'POST'] : [method.toUpperCase()]) if (all.people.may(dev, verb, real)) open.add(`${verb} ${url}`)
     }
   }
@@ -184,6 +192,7 @@ test('nothing of Pinokio is open to a developer or viewer but the named addresse
   assert.deepEqual([...open].sort(), [
     'GET /api/files/list', 'GET /api/files/read', 'GET /api/files/search', 'POST /api/files/delete', 'POST /api/files/rename', 'POST /api/files/save',
     `GET ${base}`, `GET ${base}/workspaces/:workspace`, `GET ${base}/workspaces/:workspace/files`, `GET ${base}/workspaces/:workspace/status`, 'GET /shell/:id', 'GET /xterm_config',
+    'GET /projects/apps/:app/status', 'POST /projects/apps/:app/start', 'POST /projects/apps/:app/stop',
     `POST ${base}/workspaces`, `POST ${base}/workspaces/:workspace/delete`, `POST ${base}/workspaces/:workspace/start`, `POST ${base}/workspaces/:workspace/stop`,
   ].sort())
   for (const [method, url] of [
@@ -240,6 +249,47 @@ test('the pages offer what the role can use', async (t) => {
   const project = (await ask(`/projects/${shop.id}`, { as: viewer })).page()
   assert.deepEqual(['[data-project-remove]', 'iframe.project-files'].map((selector) => has(project, selector)), [false, false])
   assert.equal(has((await ask('/projects', { as: dev })).page(), '[data-project-dialog]'), false)
+})
+
+test('people see the apps they were given: a developer starts and stops them, a viewer opens them', async (t) => {
+  const all = await setup(t)
+  const { ask, people, ran } = all
+  const give = (role, name, apps) => people.add({ name, role, projects: [], apps })
+  const [dev, viewer, nobody] = [give('developer', 'Dee', ['my paint', 'workspaces', 'unknown', '..', 'notes/x']), give('viewer', 'Vi', ['my paint']), give('developer', 'new')]
+  assert.deepEqual([dev.apps, viewer.apps, nobody.apps], [['my paint', 'workspaces'], ['my paint'], []])
+  const rows = async (as) => [...(await ask('/projects', { as })).page().querySelectorAll('[data-app]')].map((row) => [JSON.parse(row.dataset.app).id, row.hasAttribute('data-app-run')])
+  assert.deepEqual([await rows(dev), await rows(viewer), await rows(nobody), await rows(undefined)], [[['my paint', true], ['workspaces', true]], [['my paint', false]], [], []])
+  const at = (app, action) => `/projects/apps/${encodeURIComponent(app)}/${action}`
+  const post = (app, action, as, body = {}) => ask(at(app, action), { as, method: 'POST', body })
+  for (const as of [dev, viewer]) assert.equal((await ask(at('my paint', 'status'), { as })).json().app.id, 'my paint')
+  assert.equal((await ask(at('workspaces', 'status'), { as: dev })).json().app.id, 'workspaces')
+  // a choice is only shown; what was chosen is started
+  assert.deepEqual((await post('my paint', 'start', dev)).json().menu, [{ text: 'Go', href: 'go.js' }])
+  assert.equal((await post('my paint', 'start', dev, { href: 'go.js' })).json().app.id, 'my paint')
+  assert.equal((await post('my paint', 'stop', dev)).status, 200)
+  for (const [app, action, as] of [['my paint', 'start', viewer], ['my paint', 'stop', viewer], ['notes', 'start', dev], ['notes', 'stop', dev], ['my paint', 'start', nobody], ['my paint', 'remove', dev], ['../api/my paint', 'start', dev]]) {
+    assert.equal((await post(app, action, as)).status, 403, `${app} ${action}`)
+  }
+  for (const url of [at('notes', 'status'), '/projects/apps/%E0%A4%A/status', '/projects/apps/my%20paint', '/projects/apps/my%20paint/status/']) assert.equal((await ask(url, { as: dev })).status, 403, url)
+  assert.equal((await post('my paint', 'stop', dev, 'x=1')).status, 400)
+  assert.deepEqual(ran, ['start my paint go.js', 'stop my paint'])
+  assert.deepEqual(people.recent().map(({ who, what }) => `${who}: ${what}`), ['Dee: stopped the app my paint', 'Dee: started the app my paint'])
+  // rights are read live, and somebody from before there were apps has none
+  people.save(people.list().map(({ apps, ...person }) => person), dev.id)
+  assert.equal((await ask(at('my paint', 'status'), { as: dev })).status, 403)
+  assert.deepEqual([(await ask('/projects', { as: dev })).status, (await ask('/people')).status], [200, 200])
+})
+
+test('the People page gives apps by their title', async (t) => {
+  const all = await setup(t)
+  const { ask, people } = all
+  const { person } = (await ask('/people', { method: 'POST', body: { name: 'Bo', role: 'viewer', projects: [all.shop.id], apps: ['notes'] } })).json()
+  assert.deepEqual(person.apps, ['notes'])
+  assert.equal(people.recent(1)[0].what, 'added Bo, viewer of shop, the app notes')
+  const page = (await ask('/people')).page()
+  const form = page.querySelector(`[data-person="${person.id}"]`)
+  assert.deepEqual([...form.querySelectorAll('[name=apps]')].map((box) => [box.value, box.hasAttribute('checked')]), [['my paint', false], ['notes', true], ['workspaces', false]])
+  assert.match(form.closest('.person').textContent, /Projects: shop\s+·\s+My Apps: Notes <b>App<\/b>/)
 })
 
 test('developers edit the files of their projects, without a workspace, and no others', async (t) => {

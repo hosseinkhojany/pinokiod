@@ -21,6 +21,13 @@
 //   POST /:workspace/reveal
 //   POST /:workspace/delete           { force }; 409 with { changes } when work would be lost
 //
+// and the apps of My Apps that a developer or viewer was given, by the name of their folder. The
+// list shows them to that person below the projects:
+//   GET  /projects/apps/:app/status   { ok, app: { name, running, ready, url, ... } }
+//   POST /projects/apps/:app/start    { href }  -> { ok, app, menu }; menu, to choose an href from,
+//                                     when the app does not say what to start
+//   POST /projects/apps/:app/stop     -> { ok, app }
+//
 // They answer Pinokio's own pages only, reads included: the server lets every website read its
 // answers (CORS), and these name folders of this computer.
 const path = require("path")
@@ -31,7 +38,8 @@ const { ownPagesOnly } = require("../lib/access")
 
 // req.person is a developer or viewer (server/lib/people.js), who was already checked: this only
 // leaves out what they can not use. It is not there for everybody else.
-module.exports = function registerProjectRoutes(app, { kernel, audit = () => {}, getPageContext = () => ({}), projects = new Projects({ kernel }), workspaces = new Workspaces({ kernel, projects }) }) {
+// `apps` is { describe(id, source), start(id, href), stop(id) }, from server/index.js.
+module.exports = function registerProjectRoutes(app, { kernel, apps, audit = () => {}, getPageContext = () => ({}), projects = new Projects({ kernel }), workspaces = new Workspaces({ kernel, projects }) }) {
   const router = express.Router()
   // `did` is what the log says about it
   const json = (fn, did) => async (req, res) => {
@@ -58,12 +66,25 @@ module.exports = function registerProjectRoutes(app, { kernel, audit = () => {},
     try {
       const mine = projects.list().filter((project) => !req.person || req.person.projects.includes(project.id))
       const items = await Promise.all(mine.map((project) => projects.describe(project)))
-      res.render("projects", { ...getPageContext(req), person: req.person || null, items, add: req.query.add === "1", defaultParent: projects.defaultParent })
+      const given = await Promise.all(((req.person && req.person.apps) || []).map((id) => apps.describe(id, req.$source)))
+      res.render("projects", { ...getPageContext(req), person: req.person || null, items, apps: given, add: req.query.add === "1", defaultParent: projects.defaultParent })
     } catch (error) {
       next(error)
     }
   })
   router.get("/folders", json((req) => projects.browse(req.query.path)))
+  // before the workspaces: an app can have the name "workspaces"
+  router.get("/apps/:app/status", json(async (req) => ({ app: await apps.describe(req.params.app, req.$source) })))
+  router.post("/apps/:app/start", json(async (req) => {
+    const answer = await apps.start(req.params.app, req.body.href)
+    if (!answer.menu) audit(req, `started the app ${req.params.app}`)
+    return { ...answer, app: await apps.describe(req.params.app, req.$source) }
+  }))
+  router.post("/apps/:app/stop", json(async (req) => {
+    await apps.stop(req.params.app)
+    audit(req, `stopped the app ${req.params.app}`)
+    return { app: await apps.describe(req.params.app, req.$source) }
+  }))
   router.get("/:id", async (req, res, next) => {
     const project = projects.list().find((item) => item.id === req.params.id)
     if (!project) return res.status(404).send("Project not found")

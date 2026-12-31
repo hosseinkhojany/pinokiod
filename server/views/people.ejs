@@ -16,6 +16,7 @@
   <style>
     .person-projects { border: 0; padding: 0; margin: 0 }
     .person-projects label { display: flex; gap: 8px; align-items: center; padding: 3px 0; overflow-wrap: anywhere }
+    .person-projects label .task-detail-meta { margin: 0 }
     .person { padding: 12px 0; border-top: 1px solid var(--task-border) }
     .task-section-head + .person { border-top: 0; padding-top: 0 }
     .person-code { font-family: ui-monospace, monospace; font-weight: 700; user-select: all }
@@ -48,6 +49,13 @@
         <% }) %>
         <% if (!projects.length) { %><p class="task-detail-meta">No projects yet. Add one on the Projects page first.</p><% } %>
       </fieldset>
+      <fieldset class="person-projects" data-person-projects <%= person.role === "admin" ? "hidden" : "" %>>
+        <legend class="task-label">My Apps</legend>
+        <% apps.forEach((app) => { %>
+          <label><input type="checkbox" name="apps" value="<%= app.id %>" <%= person.apps.includes(app.id) ? "checked" : "" %>> <%= app.name %> <% if (app.name !== app.id) { %><span class="task-detail-meta"><%= app.id %></span><% } %></label>
+        <% }) %>
+        <% if (!apps.length) { %><p class="task-detail-meta">No apps yet. Install or create one first.</p><% } %>
+      </fieldset>
   <% } %>
   <main>
   <div class="task-container">
@@ -64,8 +72,9 @@
         <div class="task-section-head"><h2 class="task-section-title">Roles</h2></div>
         <p class="task-detail-meta"><strong>Super admin</strong> is you, the owner. Built in, with full access. Can't be removed.</p>
         <p class="task-detail-meta"><strong>Admin</strong> can do everything here, also on this page, but does not see or change the code of the super admin.</p>
-        <p class="task-detail-meta"><strong>Developer</strong> edits files and uses commands, terminals and workspaces in the chosen projects. Commands run as you on this computer and can read and change all your files. Give this role only to people you trust with that.</p>
-        <p class="task-detail-meta"><strong>Viewer</strong> sees the chosen projects, their workspaces and what runs there. Viewers can't run or change anything.</p>
+        <p class="task-detail-meta"><strong>Developer</strong> edits files and uses commands, terminals and workspaces in the chosen projects, and starts, stops and opens the chosen apps. Commands run as you on this computer and can read and change all your files. Give this role only to people you trust with that.</p>
+        <p class="task-detail-meta"><strong>Viewer</strong> sees the chosen projects, their workspaces and what runs there, and opens the chosen apps while they run. Viewers can't start, stop or change anything here.</p>
+        <p class="task-detail-meta"><strong>Apps</strong> chosen here show on the page of that person. A running app does not ask for a code itself: whoever knows its address on your network can open it.</p>
       </section>
       <% if (code) { %>
         <section class="task-section">
@@ -83,7 +92,7 @@
       <section class="task-section">
         <div class="task-section-head"><h2 class="task-section-title">Add a person</h2></div>
         <form class="task-grid" data-person="">
-          <% fields({ name: "", role: "viewer", projects: [] }) %>
+          <% fields({ name: "", role: "viewer", projects: [], apps: [] }) %>
           <div class="task-actions"><button class="task-button primary" type="submit">Add to list</button></div>
         </form>
       </section>
@@ -95,7 +104,7 @@
               <div class="task-list-title"><%= person.name %></div>
               <span class="task-badge task-badge-accent"><%= (roles.find(([value]) => value === person.role) || [])[1] %></span>
             </div>
-            <p class="task-list-meta">Access code <span class="person-code"><%= person.code %></span> <span class="task-list-meta-sep">·</span> <%= person.role === "admin" ? "All projects" : projects.filter((project) => person.projects.includes(project.id)).map((project) => project.name).join(", ") || "No projects" %></p>
+            <p class="task-list-meta">Access code <span class="person-code"><%= person.code %></span> <span class="task-list-meta-sep">·</span> <% if (person.role === "admin") { %>All projects and apps<% } else { %><%= `Projects: ${projects.filter((project) => person.projects.includes(project.id)).map((project) => project.name).join(", ") || "none"}` %> <span class="task-list-meta-sep">·</span> <%= `My Apps: ${apps.filter((app) => person.apps.includes(app.id)).map((app) => app.name).join(", ") || "none"}` %><% } %></p>
             <details>
               <summary>Edit</summary>
               <form class="task-grid" data-person="<%= person.id %>" data-person-name="<%= person.name %>">

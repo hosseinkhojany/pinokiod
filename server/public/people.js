@@ -36,13 +36,14 @@
   for (const form of document.querySelectorAll("[data-person]")) {
     const { person: id, personName: name } = form.dataset
     const role = form.querySelector("[name=role]")
-    role.addEventListener("change", () => { form.querySelector("[data-person-projects]").hidden = role.value === "admin" })
+    role.addEventListener("change", () => { for (const list of form.querySelectorAll("[data-person-projects]")) list.hidden = role.value === "admin" })
     form.addEventListener("submit", (event) => {
       event.preventDefault()
       call(form.querySelector("[type=submit]"), id ? `/${id}` : "", {
         name: form.querySelector("[name=name]").value,
         role: role.value,
         projects: [...form.querySelectorAll("[name=projects]:checked")].map((box) => box.value),
+        apps: [...form.querySelectorAll("[name=apps]:checked")].map((box) => box.value),
       })
     })
     if (!id) continue
