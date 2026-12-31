@@ -19,7 +19,7 @@ const AUDIT_LIMIT = 1024 * 1024
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 const PROJECT_PATH = new RegExp(`^/projects/(${UUID})(?:/workspaces(?:/${UUID}(?:/(?:status|start|stop|delete|files))?)?)?$`)
 // The calls of the file editor. Which folder they are for is checked where they are answered: see folder()
-const FILE_CALLS = new Set(["GET /api/files/list", "GET /api/files/read", "POST /api/files/save", "POST /api/files/delete", "POST /api/files/rename"])
+const FILE_CALLS = new Set(["GET /api/files/list", "GET /api/files/read", "GET /api/files/search", "POST /api/files/save", "POST /api/files/delete", "POST /api/files/rename"])
 const SHELL_PATH = new RegExp(`^/shell/workspace-(${UUID})(-terminal)?$`)
 const SHELL_ID = new RegExp(`^shell/workspace-(${UUID})(-terminal)?\\?session=([\\w-]{8,64})$`)
 

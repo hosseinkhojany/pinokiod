@@ -4,6 +4,9 @@ const fs = require('fs');
 const { isBinaryFile } = require('isbinaryfile');
 
 const MAX_EDITABLE_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB safety limit
+const SEARCH_MAX_RESULTS = 200;
+const SEARCH_MAX_FOLDERS = 20000;
+const SEARCH_SKIP = new Set(['node_modules', '.git']); // shortcut: fixed list, make it follow .gitignore when someone misses a folder
 
 const createHttpError = (status, message) => {
   const error = new Error(message);
@@ -235,6 +238,42 @@ module.exports = function registerFileRoutes(app, { kernel, getTheme, exists, pr
       path: relativePosix,
       entries: items,
     });
+  }));
+
+  // Names that hold the text, in the whole project, nearest folders first. Links are not followed.
+  router.get('/api/files/search', asyncHandler(async (req, res) => {
+    const needle = String(req.query.q || '').trim().toLowerCase();
+    if (!needle) {
+      throw createHttpError(400, 'Missing search text');
+    }
+    const { absolutePath, workspaceSlug } = await resolveWorkspacePath(req, req.query.workspace, '', req.query.root);
+    const entries = [];
+    const queue = [{ dir: absolutePath, rel: '' }];
+    let truncated = false;
+    for (let i = 0; i < queue.length && !truncated; i += 1) {
+      if (i >= SEARCH_MAX_FOLDERS) {
+        truncated = true;
+        break;
+      }
+      const { dir, rel } = queue[i];
+      const dirents = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+      dirents.sort((a, b) => a.name.localeCompare(b.name));
+      for (const dirent of dirents) {
+        const entryPath = rel ? `${rel}/${dirent.name}` : dirent.name;
+        const isDirectory = dirent.isDirectory();
+        if (dirent.name.toLowerCase().includes(needle)) {
+          if (entries.length >= SEARCH_MAX_RESULTS) {
+            truncated = true;
+            break;
+          }
+          entries.push({ name: dirent.name, path: entryPath, type: isDirectory ? 'directory' : 'file' });
+        }
+        if (isDirectory && !SEARCH_SKIP.has(dirent.name)) {
+          queue.push({ dir: path.join(dir, dirent.name), rel: entryPath });
+        }
+      }
+    }
+    res.json({ workspace: workspaceSlug, query: needle, entries, truncated });
   }));
 
   router.get('/api/files/read', asyncHandler(async (req, res) => {

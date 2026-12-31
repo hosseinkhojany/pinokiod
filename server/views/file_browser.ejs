@@ -26,8 +26,13 @@
   <div class="files-app" data-theme="<%=theme%>">
     <section class="files-app__body">
       <aside class="files-app__sidebar" aria-label="Project files">
+        <form class="files-app__search" role="search" onsubmit="return false">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+          <input type="search" id="files-app-search" placeholder="Search files" aria-label="Search files" autocomplete="off" spellcheck="false">
+        </form>
         <div class="files-app__sidebar-scroll" id="files-app-tree">
         </div>
+        <div class="files-app__sidebar-scroll" id="files-app-results" role="region" aria-label="Search results" aria-live="polite" hidden></div>
       </aside>
       <main class="files-app__main">
         <div class="files-app__tabbar">

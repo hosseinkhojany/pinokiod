@@ -121,6 +121,7 @@
 
       setupSidebarToggle.call(this);
       setupMobileView.call(this);
+      setupSearch.call(this);
 
       this.dom.saveBtn.addEventListener('click', (event) => {
         event.preventDefault();
@@ -521,7 +522,128 @@
       return parseJsonResponse(response);
     };
 
-    return { list, read, save, remove, rename, stat };
+    const search = async (query) => {
+      const params = new URLSearchParams({ workspace, q: query });
+      if (workspaceRoot) {
+        params.set('root', workspaceRoot);
+      }
+      const response = await fetch(`/api/files/search?${params.toString()}`);
+      return parseJsonResponse(response);
+    };
+
+    return { list, read, save, remove, rename, stat, search };
+  }
+
+  // The box above the tree. Its results take the place of the tree until the box is empty.
+  function setupSearch() {
+    const input = document.getElementById('files-app-search');
+    const results = document.getElementById('files-app-results');
+    const tree = this.dom.treeRoot;
+    let timer = null;
+    let latest = 0;
+
+    const note = (text, state, icon) => {
+      const line = createElement('div', 'files-app__note');
+      if (state) {
+        line.dataset.state = state;
+      }
+      if (icon) {
+        const i = createElement('i');
+        i.className = icon;
+        line.appendChild(i);
+        line.append(' ');
+      }
+      line.append(text);
+      return line;
+    };
+
+    const show = (searching) => {
+      tree.hidden = searching;
+      results.hidden = !searching;
+    };
+
+    const render = (payload) => {
+      const entries = payload.entries || [];
+      if (!entries.length) {
+        results.replaceChildren(note(`Nothing found for "${input.value.trim()}"`));
+        return;
+      }
+      const list = createElement('ul', 'files-app__results');
+      for (const entry of entries) {
+        const li = createElement('li');
+        const row = createElement('button', 'files-app__tree-row');
+        row.type = 'button';
+        row.title = entry.path;
+        const icon = createElement('i');
+        icon.className = entry.type === 'directory' ? 'fa-regular fa-folder' : 'fa-regular fa-file-lines';
+        const text = createElement('span', 'files-app__result-text');
+        const name = createElement('span', 'files-app__tree-label');
+        name.textContent = entry.name;
+        const where = createElement('span', 'files-app__result-path');
+        where.textContent = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '/';
+        text.append(name, where);
+        row.append(icon, text);
+        row.addEventListener('click', () => {
+          if (entry.type === 'directory') {
+            input.value = '';
+            show(false);
+            expandInitialPath.call(this, entry.path, 'directory');
+          } else {
+            this.openFile(entry.path, entry.name);
+          }
+        });
+        li.appendChild(row);
+        list.appendChild(li);
+      }
+      results.replaceChildren(list);
+      if (payload.truncated) {
+        results.appendChild(note('Many files match. Type more to narrow the list.'));
+      }
+    };
+
+    const run = async () => {
+      const query = input.value.trim();
+      const mine = ++latest;
+      try {
+        const payload = await this.api.search(query);
+        if (mine === latest) {
+          render(payload);
+        }
+      } catch (error) {
+        if (mine !== latest) {
+          return;
+        }
+        const failed = note(`${error.message || 'Search failed'}.`, 'error', 'fa-solid fa-triangle-exclamation');
+        const again = createElement('button');
+        again.type = 'button';
+        again.textContent = 'Try again';
+        again.addEventListener('click', () => {
+          results.replaceChildren(note('Searching…', null, 'fa-solid fa-circle-notch fa-spin'));
+          run();
+        });
+        failed.appendChild(again);
+        results.replaceChildren(failed);
+      }
+    };
+
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      if (!input.value.trim()) {
+        latest += 1;
+        show(false);
+        return;
+      }
+      show(true);
+      results.replaceChildren(note('Searching…', null, 'fa-solid fa-circle-notch fa-spin'));
+      timer = setTimeout(run, 250);
+    });
+
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && input.value) {
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+      }
+    });
   }
 
   async function parseJsonResponse(response) {

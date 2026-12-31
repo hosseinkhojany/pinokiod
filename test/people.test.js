@@ -182,7 +182,7 @@ test('nothing of Pinokio is open to a developer or viewer but the named addresse
   }
   const base = '/projects/:id'
   assert.deepEqual([...open].sort(), [
-    'GET /api/files/list', 'GET /api/files/read', 'POST /api/files/delete', 'POST /api/files/rename', 'POST /api/files/save',
+    'GET /api/files/list', 'GET /api/files/read', 'GET /api/files/search', 'POST /api/files/delete', 'POST /api/files/rename', 'POST /api/files/save',
     `GET ${base}`, `GET ${base}/workspaces/:workspace`, `GET ${base}/workspaces/:workspace/files`, `GET ${base}/workspaces/:workspace/status`, 'GET /shell/:id', 'GET /xterm_config',
     `POST ${base}/workspaces`, `POST ${base}/workspaces/:workspace/delete`, `POST ${base}/workspaces/:workspace/start`, `POST ${base}/workspaces/:workspace/stop`,
   ].sort())
@@ -258,6 +258,13 @@ test('developers edit the files of their projects, without a workspace, and no o
   assert.equal((await post('rename', shop.path, { path: 'a.txt', name: 'b.txt' })).status, 200)
   assert.deepEqual((await ask(`/api/files/list${query(shop.path, '')}`, { as: dev })).json().entries.map((item) => item.name), ['b.txt'])
   assert.equal((await ask(`/api/files/list${query(open.path, '')}`, { as: dev })).status, 200)
+  // search: by part of the name, in sub folders, not in node_modules, and only in the projects of the developer
+  for (const folder of ['src', 'node_modules']) fs.mkdirSync(path.join(shop.path, folder))
+  for (const file of ['src/Deep.txt', 'node_modules/deep.txt']) fs.writeFileSync(path.join(shop.path, file), '')
+  const search = (folder, text, as = dev) => ask(`/api/files/search${query(folder, '')}&q=${encodeURIComponent(text)}`, { as })
+  assert.deepEqual((await search(shop.path, 'DEEP')).json().entries.map((item) => item.path), ['src/Deep.txt'])
+  assert.equal((await search(shop.path, ' ')).status, 400)
+  assert.equal((await search(secret.path, 'a')).status, 403)
   // the owner, who is not asked for a project
   assert.equal((await ask(`/api/files/read${query(secret.path, 'a.txt')}`)).status, 200)
   // folders of others, above, or not a project
