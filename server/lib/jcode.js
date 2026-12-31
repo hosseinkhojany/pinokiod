@@ -8,10 +8,10 @@ const fs = require("fs")
 const net = require("net")
 const os = require("os")
 const path = require("path")
-const { spawn } = require("child_process")
+const { execFile, spawn } = require("child_process")
 const { pipeline } = require("stream/promises")
+const { promisify } = require("util")
 const axios = require("axios")
-const compressing = require("compressing")
 const Acp = require("./acp")
 const { fail, text } = require("./projects")
 const { resolveAsarPath } = require("../../kernel/util")
@@ -19,7 +19,11 @@ const { resolveAsarPath } = require("../../kernel/util")
 const VERSION = "1.12.0"
 // From SHA256SUMS of that release. For a new version, run test/jcode-real.js too.
 const RELEASES = {
-  "win32-x64": { name: "jcode-windows-x86_64", sha256: "f74f667093a7c379deb936f23c4f85bf96a0791eb6984e65a86fb5f4920276b3" },
+  "win32-x64": {
+    name: "jcode-windows-x86_64",
+    url: `https://github.com/1jehuang/jcode/releases/download/v${VERSION}/jcode-windows-x86_64.tar.gz`,
+    sha256: "f74f667093a7c379deb936f23c4f85bf96a0791eb6984e65a86fb5f4920276b3",
+  },
 }
 // What it may use. Left out: mail, calendar, browser, other agents, feedback to jcode's makers.
 const TOOLS = "read,write,edit,apply_patch,agentgrep,bash,bg,batch,todo,webfetch,websearch"
@@ -82,7 +86,7 @@ class Jcode {
     await fs.promises.mkdir(temporary, { recursive: true })
     try {
       const archive = path.join(temporary, "jcode.tar.gz")
-      const { data, headers } = await axios.get(`https://github.com/1jehuang/jcode/releases/download/v${VERSION}/${this.release.name}.tar.gz`, { responseType: "stream", timeout: 30_000 })
+      const { data, headers } = await axios.get(this.release.url, { responseType: "stream", timeout: 30_000 })
       const hash = crypto.createHash("sha256")
       const size = Number(headers["content-length"]) || 0
       let got = 0
@@ -93,7 +97,10 @@ class Jcode {
       })
       await pipeline(data, fs.createWriteStream(archive))
       if (hash.digest("hex") !== this.release.sha256) throw new Error("the download is not the file it should be")
-      await compressing.tgz.uncompress(archive, path.join(temporary, "files"))
+      // With the tar of Windows. The package "compressing" loads parts of itself late, and breaks after
+      // Pinokio has cleared the module cache for a script (kernel/loader.js).
+      await fs.promises.mkdir(path.join(temporary, "files"))
+      await promisify(execFile)(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xzf", archive, "-C", path.join(temporary, "files")], { windowsHide: true })
       await fs.promises.rm(path.dirname(this.file), { recursive: true, force: true })
       await fs.promises.rename(path.join(temporary, "files"), path.dirname(this.file))
       if (!fs.existsSync(this.file)) throw new Error("the program is not in the download")

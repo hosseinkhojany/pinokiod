@@ -2,7 +2,8 @@
 // its routes. jcode is played by fixtures/acp-agent.js, which asks through the real gate.
 // With the real jcode: test/jcode-real.js
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { execFileSync, spawn } = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const http = require('node:http')
 const os = require('node:os')
@@ -247,6 +248,24 @@ test('jcode gets no keys of other programs, and its background handoff is off', 
   assert.throws(() => jcode.env(), status(503))
 })
 
+test('installs jcode, also after a script made Pinokio clear the module cache', { skip: process.platform !== 'win32' }, async (t) => {
+  const { kernel, root } = setup(t)
+  fs.writeFileSync(path.join(root, 'fake.exe'), 'the program')
+  execFileSync('C:\\Windows\\System32\\tar.exe', ['-czf', path.join(root, 'a.tar.gz'), '-C', root, 'fake.exe'])
+  const archive = fs.readFileSync(path.join(root, 'a.tar.gz'))
+  const server = http.createServer((req, res) => res.end(archive)).listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  t.after(() => server.close())
+  const release = { name: 'fake', url: `http://127.0.0.1:${server.address().port}/`, sha256: crypto.createHash('sha256').update(archive).digest('hex') }
+  const install = async (jcode) => { jcode.install(); await until(() => !jcode.job || jcode.job.error); return jcode.state() }
+  for (const id of Object.keys(require.cache)) if (id.includes('node_modules')) delete require.cache[id]
+  const wrong = await install(new Jcode({ kernel, release: { ...release, sha256: '0' } }))
+  assert.equal(wrong.installed, false)
+  assert.match(wrong.installError, /not the file it should be/)
+  const right = await install(new Jcode({ kernel, release }))
+  assert.deepEqual([right.installError, right.installed], ['', true])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'config/agents')), ['jcode-1.12.0'], 'nothing else is left')
+})
 test('a process that can not be taken into a job is an error, not a silent pass', { skip: process.platform !== 'win32' }, () => {
   assert.throws(() => own(4), /failed with Windows error/) // the System process
 })
