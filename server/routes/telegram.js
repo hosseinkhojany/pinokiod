@@ -15,10 +15,12 @@ const express = require("express")
 const Agents = require("../lib/agents")
 const Telegram = require("../lib/telegram")
 const telegramSessions = require("../lib/telegram_sessions")
+const telegramAdmin = require("../lib/telegram_admin")
 const { ownPagesOnly } = require("../lib/access")
-const { fail } = require("../lib/projects")
+const Projects = require("../lib/projects")
+const { fail } = Projects
 
-module.exports = function registerTelegramRoutes(app, { kernel, people, agents = new Agents({ kernel }), terminals, audit = () => {}, bot = new Telegram({ kernel, people }) }) {
+module.exports = function registerTelegramRoutes(app, { kernel, people, agents = new Agents({ kernel }), terminals, audit = () => {}, bot = new Telegram({ kernel, people }), projects = new Projects({ kernel }) }) {
   const router = express.Router()
   const json = (fn) => async (req, res) => {
     try {
@@ -63,6 +65,7 @@ module.exports = function registerTelegramRoutes(app, { kernel, people, agents =
   app.use("/telegram", router)
 
   const features = telegramSessions(bot, { kernel, agents, terminals })
+  telegramAdmin(bot, { kernel, projects })
   bot.start()
   // what stops it, for when the server starts again in this process
   return () => {

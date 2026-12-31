@@ -1,0 +1,228 @@
+// What the owner does from Telegram besides sessions (server/lib/telegram_admin.js): people, projects, logins.
+// Telegram, the projects, GitHub and Hugging Face are played by fakes.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+const Store = require('../kernel/store')
+const People = require('../server/lib/people')
+const Telegram = require('../server/lib/telegram')
+const telegramAdmin = require('../server/lib/telegram_admin')
+
+const TOKEN = '123456789:AAHfakefakefakefakefakefakefakefake'
+const [OWNER, EVE, ZED] = [5, 8, 9]
+const SHOP = '11111111-2222-3333-4444-555555555555'
+
+function setup(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'telegram-admin-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const store = Object.assign(Object.create(Store.prototype), { root })
+  store.set('telegram', { token: TOKEN, bot: 'pinokio_bot', bot_id: 1, chat_id: OWNER, chat_name: 'Ada' })
+  store.set('projects', [{ id: SHOP, name: 'shop', path: root }])
+  const calls = []
+  let next = 100
+  const fetch = async (url, init) => {
+    const method = url.split('/').pop()
+    if (method === 'getUpdates') return new Promise(() => {})
+    const body = JSON.parse(init.body)
+    const result = method === 'sendMessage' ? { message_id: (next += 1) } : true
+    calls.push({ method, body, result })
+    return { json: async () => ({ ok: true, result }) }
+  }
+  fs.mkdirSync(path.join(root, 'api', 'comfy'), { recursive: true })
+  const kernel = { store, path: (...parts) => path.join(root, ...parts) }
+  let codes = 0
+  const people = new People({ kernel, newCode: () => ({ code: `CODE${(codes += 1)}`, token: `token${codes}` }) })
+  const bot = new Telegram({ kernel, people, fetch, wait: async () => {} })
+  t.after(() => bot.stop())
+  const projects = {
+    defaultParent: '/home/pinokio-projects',
+    list: () => store.get('projects'),
+    cloned: [],
+    cancelled: [],
+    clone: async (input) => { projects.cloned.push(input); return 'job1' },
+    job: () => (projects.polls-- > 0 ? { status: 'running', progress: 'Receiving objects: 50%' } : projects.last),
+    polls: 1,
+    last: { status: 'done', project: { id: 'aaaaaaaa-0000-0000-0000-000000000000', name: 'repo' } },
+    cancel: (id) => projects.cancelled.push(id),
+    open: async (folder) => { if (folder === '/nope') throw Object.assign(new Error('Folder not found: /nope'), { status: 404 }); return { id: 'bbbbbbbb-0000-0000-0000-000000000000', name: path.basename(folder) } },
+  }
+  const admin = telegramAdmin(bot, { kernel, projects })
+  const sent = () => calls.filter((call) => call.method === 'sendMessage').map((call) => call.body)
+  const edits = () => calls.filter((call) => call.method === 'editMessageText').map((call) => call.body)
+  const keys = (body) => (body.reply_markup ? body.reply_markup.inline_keyboard.flat() : [])
+  const says = (chat, text, more) => bot.handle({ update_id: 1, message: { message_id: 50, chat: { id: chat, type: 'private', first_name: 'Ada' }, text, ...more } })
+  const presses = (data, chat = OWNER) => bot.handle({ update_id: 2, callback_query: { id: 'press', data, message: { message_id: 7, chat: { id: chat, type: 'private' } } } })
+  return { store, kernel, people, bot, projects, admin, calls, sent, edits, keys, says, presses }
+}
+
+test('only the owner gets /people, /clone, /open and /login, not an admin of the list', async (t) => {
+  const { bot, people, sent, says, presses, projects } = setup(t)
+  const eve = people.add({ name: 'Eve', role: 'admin' })
+  bot.keep(eve.token, { chat_id: EVE, chat_name: 'Eve' })
+  for (const text of ['/people', '/clone https://github.com/o/r', '/open /tmp/x', '/login']) {
+    await says(EVE, text)
+    assert.match(sent().at(-1).text, /Only the owner of this Pinokio/, text)
+  }
+  await presses(`ap:x:${eve.id}:1`, EVE)
+  await presses('lg:o:gh:1', EVE)
+  assert.deepEqual([people.list().length, projects.cloned.length], [1, 0])
+})
+
+test('the owner adds a person, changes the role, projects and apps, makes a new code and removes them', async (t) => {
+  const { people, sent, edits, keys, says, presses, calls } = setup(t)
+  await says(OWNER, '/people')
+  assert.match(sent().at(-1).text, /Nobody is on the list yet/)
+  await presses('ap:n')
+  const asked = calls.filter((call) => call.method === 'sendMessage').at(-1)
+  await says(OWNER, 'Zed', { reply_to_message: { message_id: asked.result.message_id } })
+  const [zed] = people.list()
+  assert.deepEqual([zed.name, zed.role, zed.projects], ['Zed', 'viewer', []])
+  assert.match(sent().at(-1).text, /<b>Zed<\/b> · viewer\nMay use: nothing\nAccess code: <code>CODE1<\/code>/)
+
+  await presses(`ap:r:${zed.id}:developer`)
+  assert.equal(people.get(zed.id).role, 'developer')
+  await presses(`ap:pt:${zed.id}:${SHOP.slice(0, 8)}`)
+  assert.deepEqual(people.get(zed.id).projects, [SHOP])
+  assert.match(edits().at(-1).text, /Projects of <b>Zed<\/b>/)
+  assert.ok(keys(edits().at(-1)).some((button) => button.text === '✅ shop'))
+  await presses(`ap:at:${zed.id}:0`)
+  assert.deepEqual(people.get(zed.id).apps, ['comfy'])
+  await presses(`ap:pt:${zed.id}:${SHOP.slice(0, 8)}`) // again: taken away
+  assert.deepEqual(people.get(zed.id).projects, [])
+  await presses(`ap:pt:${zed.id}:ffffffff`)
+  assert.equal(calls.at(-1).body.text, 'This is not in Pinokio any more.')
+  await presses(`ap:r:${zed.id}:king`)
+  assert.equal(calls.at(-1).body.text, 'Choose a role.')
+
+  const old = zed.token
+  await presses(`ap:c:${zed.id}`)
+  assert.notEqual(people.get(zed.id).token, old)
+  assert.match(edits().at(-1).text, /CODE2/)
+
+  await presses(`ap:x:${zed.id}`) // asks first
+  assert.equal(people.list().length, 1)
+  assert.deepEqual(keys(edits().at(-1)).map((button) => button.callback_data), [`ap:x:${zed.id}:1`, `ap:s:${zed.id}`])
+  await presses(`ap:x:${zed.id}:1`)
+  assert.equal(people.list().length, 0)
+  assert.match(edits().at(-1).text, /Nobody is on the list yet/)
+  assert.match(fs.readFileSync(path.join(people.kernel.store.root, 'audit.log'), 'utf8'), /"who":"Telegram","what":"removed Zed, on Telegram"/)
+})
+
+test('the link for a person connects their own Telegram once', async (t) => {
+  const { bot, people, sent, edits, says, presses } = setup(t)
+  const zed = people.add({ name: 'Zed', role: 'developer' })
+  await presses(`ap:t:${zed.id}`)
+  const link = sent().at(-1).text.match(/https:\/\/t\.me\/pinokio_bot\?start=([0-9a-f]{32})/)
+  assert.ok(link)
+  await says(ZED, `/start ${link[1]}`)
+  assert.equal(bot.user(ZED).person.name, 'Zed')
+  // Zed is connected now: a new link asks first, and the chat stays until it is confirmed
+  const before = sent().length
+  await presses(`ap:t:${zed.id}`)
+  assert.equal(sent().length, before)
+  assert.match(edits().at(-1).text, /is connected\. A new link ends that/)
+  assert.equal(bot.user(ZED).person.name, 'Zed')
+  await presses(`ap:t:${zed.id}:1`)
+  assert.equal(bot.user(ZED), undefined)
+})
+
+test('/clone shows the progress, then offers a session; /open adds a folder; a bad one says why', async (t) => {
+  const { admin, projects, sent, edits, keys, says } = setup(t)
+  await says(OWNER, '/clone')
+  assert.match(sent().at(-1).text, /Which repository/)
+  await says(OWNER, '/clone https://github.com/owner/repo.git')
+  await admin.idle()
+  assert.deepEqual(projects.cloned, [{ url: 'https://github.com/owner/repo.git', parent: '/home/pinokio-projects', name: 'repo' }])
+  assert.match(edits()[0].text, /Cloning <b>repo<\/b>\n<code>Receiving objects: 50%<\/code>/)
+  assert.match(edits().at(-1).text, /<b>repo<\/b> is a project now/)
+  assert.equal(keys(edits().at(-1))[0].callback_data, 'n:p:aaaaaaaa-0000-0000-0000-000000000000')
+
+  projects.polls = 0
+  projects.last = { status: 'failed', error: 'This repository does not exist or needs a login.' }
+  await says(OWNER, '/clone git@github.com:o/private.git Mine')
+  await admin.idle()
+  assert.equal(projects.cloned.at(-1).name, 'Mine')
+  assert.match(edits().at(-1).text, /⚠️ This repository does not exist/)
+
+  await says(OWNER, '/open "/work/my app"')
+  assert.match(sent().at(-1).text, /<b>my app<\/b> is a project now/)
+  await says(OWNER, '/open /nope')
+  assert.match(sent().at(-1).text, /⚠️ Folder not found: \/nope/)
+})
+
+test('a GitHub login shows its code, and says when it is done or why it failed', async (t) => {
+  const { kernel, admin, sent, edits, keys, says, presses, calls } = setup(t)
+  let session = null
+  let polls = 0
+  const auth = {
+    get session() { return session },
+    serializeSession: (value) => value,
+    connection: async () => ({ connected: Boolean(auth.token), login: auth.token ? 'octo' : null }),
+    startLogin: async () => (session = { status: 'pending', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device' }),
+    read: async () => ({ token: 'gho_secret', login: 'octo' }),
+    cancelLogin: () => { session = null },
+    logout: async () => { auth.token = null },
+  }
+  kernel.githubAuth = auth
+  kernel.connect = { clients: { huggingface: {} }, connected: async () => false }
+  await says(OWNER, '/login')
+  assert.match(sent().at(-1).text, /GitHub: not logged in\nHugging Face: not logged in/)
+  assert.deepEqual(keys(sent().at(-1)).map((button) => button.callback_data), ['lg:i:gh', 'lg:i:hf'])
+
+  // the poll sees the session change after two looks
+  const real = auth.serializeSession
+  auth.serializeSession = (value) => { polls += 1; if (polls === 2) { value.status = 'connected'; auth.token = 'gho_secret' } return real(value) }
+  await presses('lg:i:gh')
+  assert.match(sent().at(-1).text, /<code>ABCD-1234<\/code>/)
+  assert.deepEqual(keys(sent().at(-1)).map((button) => button.url || button.callback_data), ['https://github.com/login/device', 'lg:c:gh'])
+  await presses('lg:i:gh') // a second press while it waits
+  assert.match(calls.at(-1).body.text, /open already/)
+  await admin.idle()
+  assert.match(edits().at(-1).text, /✅ GitHub: logged in as octo\./)
+  assert.equal(JSON.stringify(calls).includes('gho_secret'), false)
+
+  // failed
+  auth.serializeSession = real
+  auth.startLogin = async () => (session = { status: 'pending', user_code: 'WXYZ-0000', verification_uri: 'https://github.com/login/device' })
+  await presses('lg:i:gh')
+  session.status = 'error'
+  session.error = 'The GitHub device code expired before it was approved.'
+  await admin.idle()
+  assert.match(edits().at(-1).text, /⚠️ GitHub: The GitHub device code expired/)
+
+  // logging out asks first
+  await presses('lg:o:gh')
+  assert.ok(auth.token)
+  await presses('lg:o:gh:1')
+  assert.equal(auth.token, null)
+})
+
+test('a Hugging Face login shows its code, and the token never goes into a message', async (t) => {
+  const { kernel, admin, sent, edits, says, presses, calls } = setup(t)
+  const hf = { loginSession: null }
+  let looks = 0
+  kernel.connect = {
+    clients: { huggingface: hf },
+    connected: async () => false,
+    login: async () => {
+      hf.loginSession = { status: 'pending' }
+      return { status: 'pending', login: { verification_uri_complete: 'https://huggingface.co/device?user_code=HF-1', user_code: 'HF-1' } }
+    },
+    keys: async () => ((looks += 1) < 3 ? { status: 'pending', login: {} } : { access_token: 'hf_secret_token' }),
+    cancelLogin: async () => { hf.loginSession = null },
+    logout: async () => {},
+  }
+  await says(OWNER, '/login')
+  await presses('lg:i:hf')
+  assert.match(sent().at(-1).text, /<b>Hugging Face<\/b>.*<code>HF-1<\/code>/s)
+  await admin.idle()
+  assert.match(edits().at(-1).text, /✅ Hugging Face: logged in\./)
+  assert.equal(JSON.stringify(calls).includes('hf_secret_token'), false)
+
+  // the program that logs in is missing
+  kernel.connect.login = async () => ({ status: 'error', error: 'spawn hf ENOENT' })
+  await presses('lg:i:hf')
+  assert.equal(calls.at(-1).body.text, 'spawn hf ENOENT')
+})
