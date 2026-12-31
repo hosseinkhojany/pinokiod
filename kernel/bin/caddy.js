@@ -41,6 +41,7 @@ class Caddy {
     return !(await this.running())
   }
   async stop() {
+    this.stoppedOnPurpose = true
     if (!(await this.running())) {
       return false
     }
@@ -60,6 +61,33 @@ class Caddy {
     return true
   }
   async start() {
+    this.starting = true
+    this.stoppedOnPurpose = false
+    try {
+      await this.launch()
+    } finally {
+      this.starting = false
+      this.settled = true
+    }
+  }
+  // Caddy dies when something ends its shell. Start it again, but not after
+  // stop() (Miniforge replacement) and not more than once in 30 seconds.
+  async heal() {
+    if (!this.settled || this.starting || this.stoppedOnPurpose) {
+      return false
+    }
+    if (Date.now() - (this.lastHeal || 0) < 30000) {
+      return false
+    }
+    if (await this.running() || !(await this.installed())) {
+      return false
+    }
+    this.lastHeal = Date.now()
+    console.log("Caddy is not running, starting it again")
+    await this.start()
+    return true
+  }
+  async launch() {
     // if peer.https_active is true,
     // 1. kill existing caddy
     // 2. start caddy

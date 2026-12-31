@@ -116,3 +116,39 @@ test('caddy stop refuses to continue when native shutdown is not confirmed', asy
     require('axios').post = originalPost
   }
 })
+
+const healable = () => {
+  const caddy = new Caddy()
+  const calls = []
+  caddy.running = async () => false
+  caddy.installed = async () => true
+  caddy.launch = async () => { calls.push('launch') }
+  caddy.settled = true
+  return { caddy, calls }
+}
+
+test('caddy heal starts Caddy again when it died after the first start', async () => {
+  const { caddy, calls } = healable()
+
+  assert.equal(await caddy.heal(), true)
+  assert.deepEqual(calls, ['launch'])
+  // a second try within 30 seconds does nothing
+  assert.equal(await caddy.heal(), false)
+  assert.deepEqual(calls, ['launch'])
+})
+
+test('caddy heal leaves Caddy alone before the first start, while running and after stop()', async () => {
+  const early = healable()
+  early.caddy.settled = false
+  assert.equal(await early.caddy.heal(), false)
+
+  const alive = healable()
+  alive.caddy.running = async () => true
+  assert.equal(await alive.caddy.heal(), false)
+
+  const stopped = healable()
+  await stopped.caddy.stop()
+  assert.equal(await stopped.caddy.heal(), false)
+
+  assert.deepEqual([...early.calls, ...alive.calls, ...stopped.calls], [])
+})

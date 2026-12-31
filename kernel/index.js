@@ -677,6 +677,12 @@ class Kernel {
 
     if (this.peer.https_active) {
       let network_running = await this.network_running()
+      if (!network_running) {
+        const caddy = this.bin && this.bin.mod ? this.bin.mod.caddy : null
+        if (caddy && typeof caddy.heal === "function") {
+          caddy.heal().catch((err) => console.warn("[caddy] restart failed:", err && err.message ? err.message : err))
+        }
+      }
       if (network_running) {
         let ts = Date.now()
         if (this.processes.refreshing) {
