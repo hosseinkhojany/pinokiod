@@ -112,6 +112,7 @@ const AppLogReportService = require("./lib/app_log_report")
 const AppSearchService = require("./lib/app_search")
 const AppPreferencesService = require("./lib/app_preferences")
 const ResourceUsageService = require("../kernel/resource_usage")
+const { agentSessions } = require("./lib/shell_agent_sessions")
 
 function normalize(str) {
   if (!str) return '';
@@ -16418,7 +16419,9 @@ class Server {
     }))
     this.app.get("/info/shells", ex(async (req,res) => {
       let shells = this.kernel.shell.info()
-      res.json(shells)
+      // a name must never keep the list from showing
+      const agents = await agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler).catch(() => new Map())
+      res.json(shells.map((shell) => (agents.has(shell.id) ? { ...shell, agent: agents.get(shell.id) } : shell)))
     }))
     this.app.get("/info/api/:name", ex(async (req,res) => {
       // api related info

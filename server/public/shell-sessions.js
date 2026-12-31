@@ -39,6 +39,9 @@
     return found ? `${found[1]}:${found[2]}` : '';
   }
 
+  // The agent that runs in a plain terminal: the server found it below the shell ({ uri, name })
+  const sessionOf = (shell) => (shell.agent && shell.agent.uri) || agentOf(shell.id);
+
   // What the shell was started with, else the program it runs
   function titleOf(shell) {
     const line = typeof shell.source_message === 'string' ? shell.source_message.trim().split('\n')[0] : '';
@@ -126,18 +129,19 @@
 
     function draw() {
       const names = new Map((earlier || []).map((item) => [item.uri, item.name]));
-      const running = new Set((shells || []).map((shell) => agentOf(shell.id)));
+      const running = new Set((shells || []).map(sessionOf));
       const nodes = [line('sessions-title', 'Running', 'h3')];
       if (shellsFailed) nodes.push(failure("Couldn't read what is running."), asker('Try again', () => { shellsFailed = false; readRunning(); draw(); }));
       else if (!shells) nodes.push(waiting('Loading…'));
       else if (!shells.length) nodes.push(line('sessions-empty', 'No terminal is running.'));
       (shells || []).forEach((shell) => {
         const here = shell.id === current;
-        const title = names.get(agentOf(shell.id)) || titleOf(shell);
+        const said = names.get(sessionOf(shell)) || (shell.agent && shell.agent.name) || '';
+        const title = said || titleOf(shell);
         nodes.push(row({
           href: hrefOf(shell.id), title, here,
           meta: [here && 'open here', timeAgo(shell.start_time)],
-          picked: { href: hrefOf(shell.id), label: 'Shell', said: names.get(agentOf(shell.id)) || '', running: true },
+          picked: { href: hrefOf(shell.id), label: 'Shell', said, running: true },
         }));
       });
       nodes.push(line('sessions-title', 'Previous', 'h3'));

@@ -83,6 +83,19 @@ test('the menu shows earlier sessions too, those that run only once and by their
   assert.doesNotMatch(text(), /Session c/)
 })
 
+test('a plain terminal that runs an agent has its name, not "cmd"', async (t) => {
+  const plain = { id: 'shell/demo_cmd?session=p', path: 'C:\\pinokio\\api\\demo', shell: 'C:\\Windows\\System32\\cmd.exe', start_time: now }
+  const named = { ...plain, id: 'shell/demo_cmd?session=n', agent: { uri: 'claude:n', name: 'From the file' } }
+  const listed = { ...plain, id: 'shell/demo_cmd?session=l', agent: { uri: 'claude:l', name: 'From the file' } }
+  const { doc, rows } = await page(t, [plain, named, listed], { items: [earlier('l', { name: 'From the list' })] })
+  await until(() => !doc.getElementById('sessions').hidden)
+  doc.getElementById('sessions-btn').click()
+  const titles = () => rows().map((row) => row.firstChild.textContent)
+  await until(() => titles()[2] === 'From the list')
+  assert.deepEqual(titles(), ['cmd', 'From the file', 'From the list'])
+  assert.equal(rows().length, 3, 'a running session is not listed again as an earlier one')
+})
+
 test('says so when nothing is there, and when it cannot be read', async (t) => {
   const none = await page(t, [])
   none.doc.getElementById('sessions-btn').click()
