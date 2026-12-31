@@ -1064,7 +1064,7 @@ body.dark .task-badge-warning {
   position: absolute;
   inset: 0;
   border: 0;
-  background: color-mix(in srgb, var(--task-bg) 72%, black 28%);
+  background: transparent;
   cursor: default;
 }
 
