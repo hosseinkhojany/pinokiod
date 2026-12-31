@@ -113,6 +113,7 @@ const AppSearchService = require("./lib/app_search")
 const AppPreferencesService = require("./lib/app_preferences")
 const ResourceUsageService = require("../kernel/resource_usage")
 const { agentSessions, lastAnswer } = require("./lib/shell_agent_sessions")
+const { stopIdleTerminals } = require("./lib/idle_terminals")
 
 function normalize(str) {
   if (!str) return '';
@@ -228,7 +229,8 @@ class Server {
     this.appPreferences = new AppPreferencesService({ kernel: this.kernel })
     this.kernel.appPreferences = this.appPreferences
     this.resourceUsage = new ResourceUsageService({ kernel: this.kernel })
-    this.appLogs = new AppLogService({ registry: this.appRegistry })
+    this.idleTerminals = stopIdleTerminals(this.kernel, this.resourceUsage.processSampler)
+    this.appLogs =new AppLogService({ registry: this.appRegistry })
     this.appLogReports = new AppLogReportService({ registry: this.appRegistry, kernel: this.kernel })
     this.appSearch = new AppSearchService({
       kernel: this.kernel,
@@ -473,6 +475,7 @@ class Server {
     return null
   }
   stop() {
+    clearInterval(this.idleTerminals)
     if (this.resourceUsage && typeof this.resourceUsage.stop === 'function') {
       this.resourceUsage.stop()
     }

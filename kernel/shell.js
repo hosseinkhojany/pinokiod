@@ -1563,6 +1563,7 @@ class Shell {
             : this.args
           this.ptyProcess = pty.spawn(this.shell, shellArgs, config)
           this.ptyProcess.onData((data) => {
+            this.lastDataAt = Date.now() // server/lib/idle_terminals.js
             if (!this.monitor) {
               this.monitor = ""
             }
