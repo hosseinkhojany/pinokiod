@@ -9107,6 +9107,29 @@ class Server {
       path,
       os
     })
+    // What a coding agent's terminal needs besides its command: no conda, and on Windows Claude's bash
+    const managedLaunchOverridesFor = async (providerKey) => {
+      const managedLaunchOverrides = {
+        shell: null,
+        env: {}
+      }
+      const isWindowsPlatform = (this.kernel && typeof this.kernel.platform === "string"
+        ? this.kernel.platform
+        : process.platform) === "win32"
+      if (providerKey === "codex" || providerKey === "claude" || providerKey === "gemini") {
+        managedLaunchOverrides.conda = { skip: true }
+      }
+      if (isWindowsPlatform && (providerKey === "codex" || providerKey === "claude")) {
+        const gitBashPath = this.kernel.path("bin/miniforge/Library/bin/bash.exe")
+        const bashExists = await fs.promises.access(gitBashPath, fs.constants.F_OK).then(() => true).catch(() => false)
+        if (bashExists) {
+          if (providerKey === "claude") {
+            managedLaunchOverrides.env.CLAUDE_CODE_GIT_BASH_PATH = gitBashPath
+          }
+        }
+      }
+      return managedLaunchOverrides
+    }
     const {
       getTerminalStarterProviders,
       normalizeTerminalLaunchMode,
@@ -12250,25 +12273,7 @@ class Server {
       if (typeof startCommand !== "string" || startCommand.trim().length === 0) {
         failStart(500, `No start command configured for ${provider.label || provider.key || "provider"}.`)
       }
-      const managedLaunchOverrides = {
-        shell: null,
-        env: {}
-      }
-      const isWindowsPlatform = (this.kernel && typeof this.kernel.platform === "string"
-        ? this.kernel.platform
-        : process.platform) === "win32"
-      if (provider.key === "codex" || provider.key === "claude" || provider.key === "gemini") {
-        managedLaunchOverrides.conda = { skip: true }
-      }
-      if (isWindowsPlatform && (provider.key === "codex" || provider.key === "claude")) {
-        const gitBashPath = this.kernel.path("bin/miniforge/Library/bin/bash.exe")
-        const bashExists = await fs.promises.access(gitBashPath, fs.constants.F_OK).then(() => true).catch(() => false)
-        if (bashExists) {
-          if (provider.key === "claude") {
-            managedLaunchOverrides.env.CLAUDE_CODE_GIT_BASH_PATH = gitBashPath
-          }
-        }
-      }
+      const managedLaunchOverrides = await managedLaunchOverridesFor(provider.key)
       const now = new Date()
       const pad = (value) => String(value).padStart(2, "0")
       const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
@@ -12679,9 +12684,24 @@ class Server {
     })
     // a restart of the server comes here again: one bot may read the messages
     if (this.stopTelegram) this.stopTelegram()
+    // A new terminal in a project's folder, started as its page would start it, with the id of the
+    // project's own "New terminal": the project's page lists it and opens it. provider: "" for a plain one.
+    const startTerminal = async ({ project, provider: key }) => {
+      const provider = getTerminalStarterProviders().find((item) => item.key === key)
+      const id = `shell/workspace-${project.id}-terminal?session=${crypto.randomUUID()}`
+      const request = { method: "kernel.bin.exec", mode: "run", id, path: project.path, input: true, client: { cols: 100, rows: 30 } }
+      if (provider) {
+        const { conda, env } = await managedLaunchOverridesFor(provider.key)
+        Object.assign(request, { message: buildTerminalStartCommand(provider, provider.defaultLaunchMode) || provider.startCommand || provider.command, env })
+        if (conda) request.conda = conda
+      }
+      this.kernel.api.process(request).catch((error) => console.error("[telegram] the terminal did not start:", error && error.message))
+      return id
+    }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,
       agents,
+      terminals: { providers: () => getTerminalStarterProviders().map(({ key, label }) => ({ key, label })), start: startTerminal },
       audit: (req, what) => this.access.audit(req, what),
       log: (what) => this.access.people.audit('Telegram', what)
     })

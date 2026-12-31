@@ -15,7 +15,7 @@ const telegramSessions = require("../lib/telegram_sessions")
 const { ownPagesOnly } = require("../lib/access")
 const { fail } = require("../lib/projects")
 
-module.exports = function registerTelegramRoutes(app, { kernel, agents = new Agents({ kernel }), audit = () => {}, log = () => {}, bot = new Telegram({ kernel }) }) {
+module.exports = function registerTelegramRoutes(app, { kernel, agents = new Agents({ kernel }), terminals, audit = () => {}, log = () => {}, bot = new Telegram({ kernel }) }) {
   const router = express.Router()
   const json = (fn) => async (req, res) => {
     try {
@@ -48,7 +48,7 @@ module.exports = function registerTelegramRoutes(app, { kernel, agents = new Age
   }))
   app.use("/telegram", router)
 
-  const features = telegramSessions(bot, { kernel, agents, audit: (what) => log(what) })
+  const features = telegramSessions(bot, { kernel, agents, terminals, audit: (what) => log(what) })
   bot.start()
   // what stops it, for when the server starts again in this process
   return () => {

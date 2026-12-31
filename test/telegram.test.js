@@ -98,14 +98,21 @@ function sessions(t) {
   const answers = []
   const prompts = []
   const emitted = []
+  const saved = [{ id: 's1', title: 'Fix the login', project_id: 'p1' }]
+  const created = []
   const agents = {
     watchers: new Set(),
     live: new Map([['s1', { id: 's1', status: 'ready' }]]),
-    saved: () => [{ id: 's1', title: 'Fix the login', project_id: 'p1' }],
+    saved: () => saved,
+    create: (place) => {
+      created.push(place)
+      saved.push({ id: 's2', title: '', project_id: place.project_id })
+      return saved.at(-1)
+    },
     answer: (session, question, allow) => answers.push([session.id, question, allow]),
     prompt: async (session, text) => prompts.push([session.id, text]),
   }
-  all.store.set('projects', [{ id: 'p1', name: 'shop' }])
+  all.store.set('projects', [{ id: 'p1', name: 'shop', path: 'C:/shop' }])
   const rows = ['$ claude', 'Do you want to run npm test?', '1. Yes  2. No', '']
   const shell = {
     id: 'shell/terminals-claude-x?cwd=C:/shop', path: 'C:/shop', source_message: 'claude', monitor: 'start', lastUserInputAt: 0, done: false,
@@ -113,9 +120,19 @@ function sessions(t) {
     setUserActive() { this.lastUserInputAt = Date.now() },
   }
   all.kernel.shell = { shells: [shell], get: (id) => all.kernel.shell.shells.find((item) => item.id === id) || null, emit: (params) => emitted.push(params) }
-  const features = telegramSessions(all.bot, { kernel: all.kernel, agents, every: () => null })
+  const starts = []
+  const terminals = {
+    providers: () => [{ key: 'claude', label: 'Claude' }, { key: 'codex', label: 'Codex' }],
+    start: async ({ project, provider }) => {
+      starts.push([project.id, provider])
+      const id = `shell/workspace-${project.id}-terminal?session=new`
+      all.kernel.shell.shells.push({ ...shell, id, source_message: 'npx -y @anthropic-ai/claude-code@latest', lastUserInputAt: 0 })
+      return id
+    },
+  }
+  const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -211,6 +228,31 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
   assert.equal(calls.filter((call) => call.method === 'editMessageText').length, 2)
   await bot.handle(says(OWNER, '/unwatch'))
   assert.equal(sent().at(-1).body.text, 'No session is watched.')
+})
+
+test('/new starts a coding agent in a terminal of a project and watches it, or an AI Agent session', async (t) => {
+  const { bot, sent, calls, starts, created, prompts } = sessions(t)
+  await bot.handle(says(OWNER, '/new'))
+  assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard, [[{ text: 'shop', callback_data: 'n:p:p1' }]])
+  await bot.handle(presses('n:p:p1'))
+  const choose = calls.at(-2).body // then the answer to the press
+  assert.deepEqual([choose.message_id, choose.text], [7, 'Start what in <b>shop</b>?'])
+  assert.deepEqual(choose.reply_markup.inline_keyboard.map((row) => row.map((button) => button.callback_data)), [['n:s:claude:p1', 'n:s:codex:p1', 'n:s:term:p1'], ['n:s:agent:p1']])
+
+  await bot.handle(presses('n:s:claude:p1'))
+  await settle()
+  assert.deepEqual(starts, [['p1', 'claude']])
+  const edits = calls.filter((call) => call.method === 'editMessageText').map((call) => call.body.text)
+  assert.deepEqual(edits.slice(-2), ['⏳ Starting Claude in <b>shop</b>…', '▶ Claude in <b>shop</b> started. Reply to its screen below to type to it.'])
+  assert.match(sent().at(-1).body.text, /^👁 <b>npx -y @anthropic-ai\/claude-code@latest · shop<\/b>/)
+
+  await bot.handle(presses('n:s:agent:p1'))
+  assert.deepEqual(created, [{ id: 'p1', project_id: 'p1', path: 'C:/shop' }])
+  const watching = sent().at(-1)
+  assert.match(watching.body.text, /^👁 Watching <b>AI Agent · shop<\/b>\. Reply to this message with what it should do\./)
+  await bot.handle(says(OWNER, 'add a login page', { reply_to_message: { message_id: watching.result.message_id } }))
+  assert.deepEqual(prompts, [['s2', 'add a login page']])
+  assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^⏹ Stopped watching/) // the terminal watched before it
 })
 
 // ---- the page ---------------------------------------------------------------------------------------

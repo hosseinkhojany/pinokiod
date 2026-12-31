@@ -6,6 +6,7 @@
 //   /sessions                what runs, each with Watch: that one session is streamed until /unwatch
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
 //                            into the terminal with Enter
+//   /new                     a project, then Claude, Codex, Gemini, a terminal or the AI Agent in its folder
 //
 // Terminals are looked at every 2 seconds; nothing is added where their output passes.
 const path = require("path")
@@ -80,7 +81,7 @@ function step(seen, shells, now) {
   return told
 }
 
-function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setInterval }) {
+function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, every = setInterval }) {
   const shells = () => (kernel.shell && Array.isArray(kernel.shell.shells) ? kernel.shell.shells : [])
   // Button data has room for 64 bytes; ids of terminals hold folders. So terminals get small numbers.
   const refs = new Map()
@@ -231,22 +232,76 @@ function telegramSessions(bot, { kernel, agents, audit = () => {}, every = setIn
     await stopWatching()
     return "Stopped watching"
   })
-  bot.button("w", async (rest) => {
-    const [kind, id] = [rest.slice(0, 1), rest.slice(2)]
-    if (kind === "t") {
-      const shell = shellOf(id)
-      const text = shown(shell)
-      await stopWatching()
-      const mine = (watched = { kind: "terminal", id: shell.id, title: terminalTitle(shell), at: Date.now(), text, message: null })
-      mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(shell), [unwatch]] })
-      return "Watching"
-    }
-    if (!agents.live.has(id) || !sessionOf(id)) return "This session is gone."
+  const watchTerminal = async (shell) => {
+    await stopWatching()
+    const text = shown(shell)
+    const mine = (watched = { kind: "terminal", id: shell.id, title: terminalTitle(shell), at: Date.now(), text, message: null })
+    mine.message = await bot.send(`👁 <b>${escape(mine.title)}</b>\n${text}`, { target: { kind: "terminal", id: shell.id }, buttons: [...keyRow(shell), [unwatch]] })
+  }
+  const watchAgent = async (id, what = "Its messages and tools come here. Reply to one to write to it.") => {
     await stopWatching()
     const mine = (watched = { kind: "agent", id, title: agentTitle(id), message: null })
     streamed.clear()
-    mine.message = await bot.send(`👁 Watching <b>${escape(mine.title)}</b>. Its messages and tools come here. Reply to one to write to it.`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
+    mine.message = await bot.send(`👁 Watching <b>${escape(mine.title)}</b>. ${what}`, { target: { kind: "agent", id }, buttons: [[unwatch]] })
+  }
+  bot.button("w", async (rest) => {
+    const [kind, id] = [rest.slice(0, 1), rest.slice(2)]
+    if (kind === "t") {
+      await watchTerminal(shellOf(id))
+      return "Watching"
+    }
+    if (!agents.live.has(id) || !sessionOf(id)) return "This session is gone."
+    await watchAgent(id)
     return "Watching"
+  })
+
+  // ---- new sessions ---------------------------------------------------------------------------
+  // /new: a project, then what to start in its folder: a coding agent or a plain terminal (as the
+  // terminal starters of Pinokio, through terminals.start), or an AI Agent session. Then it is watched.
+  const projects = () => kernel.store.get("projects") || []
+  const kinds = () => [...(terminals ? [...terminals.providers(), { key: "term", label: "Terminal" }] : []), { key: "agent", label: "AI Agent" }]
+  const started = async (message, kind, project) => {
+    const id = await terminals.start({ project, provider: kind.key === "term" ? "" : kind.key })
+    audit(`started ${kind.label} in ${project.name}, on Telegram`)
+    let shell = null
+    for (let tries = 0; tries < 60 && !shell; tries += 1) {
+      shell = kernel.shell.get(id)
+      if (!shell) await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    const where = `${escape(kind.label)} in <b>${escape(project.name)}</b>`
+    if (!shell) return bot.edit(message, `⚠️ ${where} did not start. Look in Pinokio.`)
+    await bot.edit(message, `▶ ${where} started. Reply to its screen below to type to it.`)
+    await watchTerminal(shell)
+  }
+  bot.command("new", "start a session in a project", () => {
+    const list = projects()
+    if (!list.length) return bot.send("There are no projects yet. Add one on the Projects page of Pinokio.")
+    return bot.send("Start a session in which project?", { buttons: list.slice(0, 50).map((project) => [{ text: cut(project.name, 60), callback_data: `n:p:${project.id}` }]) })
+  })
+  bot.button("n", async (rest, pressed) => {
+    const [what, ...more] = rest.split(":")
+    const key = what === "s" ? more.shift() : ""
+    const project = projects().find((item) => item.id === more.join(":"))
+    if (!project) return "This project is not in Pinokio any more."
+    const message = pressed.message.message_id
+    if (what === "p") {
+      const buttons = kinds().map((kind) => ({ text: kind.label, callback_data: `n:s:${kind.key}:${project.id}` }))
+      await bot.edit(message, `Start what in <b>${escape(project.name)}</b>?`, { buttons: [buttons.slice(0, 3), buttons.slice(3)].filter((row) => row.length) })
+      return ""
+    }
+    const kind = kinds().find((item) => item.key === key)
+    if (!kind) return "This is not offered any more."
+    if (kind.key === "agent") {
+      const session = agents.create({ id: project.id, project_id: project.id, path: project.path })
+      audit(`started the AI Agent in ${project.name}, on Telegram`)
+      await bot.edit(message, `▶ New AI Agent session in <b>${escape(project.name)}</b>.`)
+      await watchAgent(session.id, "Reply to this message with what it should do.")
+      return "Started"
+    }
+    await bot.edit(message, `⏳ Starting ${escape(kind.label)} in <b>${escape(project.name)}</b>…`)
+    // in the background: a terminal takes a while to start, and the bot must go on hearing
+    started(message, kind, project).catch((error) => bot.send(`⚠️ ${escape(error.message)}`).catch(() => {}))
+    return "Starting"
   })
 
   return {
