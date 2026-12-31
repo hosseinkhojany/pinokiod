@@ -131,6 +131,8 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   }
   const shellOf = (user, ref, write) => terminalOf(user, (numbers.get(Number(ref)) || {}).id, write)
   const names = new Map() // id of a terminal -> the name of the coding agent's session in it
+  const uris = new Map() // id of a terminal -> the uri of that session, "claude:<id>"
+  const answered = new Map() // id of a terminal -> the last answer of its session that was sent as a file
   const titleOf = (shell) => terminalTitle(shell, names.get(shell.id))
   const terminalName = (shell) => `[${numberOf("terminal", shell.id)}] ${titleOf(shell)}`
   // The sessions of coding agents that run in terminals: uri -> id of the terminal. Learns their names too
@@ -142,6 +144,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       const agent = inside.get(shell.id)
       // "Claude" stands for a session without a name (shell_agent_sessions.js)
       if (agent && (agent.name !== "Claude" || !names.has(shell.id))) names.set(shell.id, agent.name)
+      if (agent) uris.set(shell.id, agent.uri)
       const [, provider, session] = /^shell\/terminals-([a-z]+)-([^?]+)/.exec(shell.id) || []
       if (agent || session) found.set(agent ? agent.uri : `${provider}:${session}`, shell.id)
     }
@@ -319,12 +322,22 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     // the text first: cmd would open or run a path at the start of the line
     type(shell, `${text || "See the attached files."} ${await save(shell, files)}`)
   })
+  // The whole last answer of a coding agent, if it has not been sent yet: the screen shows only its last lines
+  const answerOf = async (shell) => {
+    const answer = uris.has(shell.id) && terminals && terminals.answer ? await terminals.answer(uris.get(shell.id)).catch(() => null) : null
+    if (!answer || answered.get(shell.id) === answer.id) return null
+    answered.set(shell.id, answer.id)
+    return answer
+  }
   const look = async (now = Date.now()) => {
     if (!bot.ready()) return
     const news = step(seen, shells(), now)
     if (news.length) await running() // for the names
     for (const { type: what, shell } of news) {
+      const answer = what === "waits" ? await answerOf(shell) : null
       for (const user of hearersOf("terminal", shell.id)) {
+        // before the screen, so that the keys stay at the end of the chat
+        if (answer) await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => {})
         if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
       }

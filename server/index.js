@@ -112,7 +112,7 @@ const AppLogReportService = require("./lib/app_log_report")
 const AppSearchService = require("./lib/app_search")
 const AppPreferencesService = require("./lib/app_preferences")
 const ResourceUsageService = require("../kernel/resource_usage")
-const { agentSessions } = require("./lib/shell_agent_sessions")
+const { agentSessions, lastAnswer } = require("./lib/shell_agent_sessions")
 
 function normalize(str) {
   if (!str) return '';
@@ -12753,7 +12753,9 @@ class Server {
         return runTerminal({ id: `${pathname.slice(1)}?${query}`, path: cwd, provider, message: searchParams.get("message") })
       },
       // The coding agents in the terminals that run: id of the terminal -> { uri, name }
-      agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler)
+      agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler),
+      // The whole last answer of a coding agent, as text: the screen shows only its last lines
+      answer: (uri) => lastAnswer(uri)
     }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,

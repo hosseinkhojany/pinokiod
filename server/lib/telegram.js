@@ -139,7 +139,9 @@ class Telegram {
     for (let tries = 0; ; tries += 1) {
       let answer
       try {
-        const response = await this.fetch(`${API}/bot${token}/${method}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        // a form (a file) sets its own Content-Type, with the boundary
+        const options = body instanceof FormData ? { body } : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+        const response = await this.fetch(`${API}/bot${token}/${method}`, { method: "POST", ...options })
         answer = await response.json()
       } catch (error) {
         throw fail(502, "Telegram can't be reached. Is this computer online?") // the error could name the address, with the token
@@ -185,6 +187,20 @@ class Telegram {
         ...(buttons ? { reply_markup: this.keys(buttons) } : {}),
         ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       })
+      if (target) this.remember(chat, sent.message_id, target)
+      return sent.message_id
+    })
+  }
+  // A text as a file of its own, with html as its caption (up to 1024 characters). Gives back the id of the message
+  document(name, text, html, { target, chat = this.config().chat_id } = {}) {
+    if (!chat) return Promise.resolve(null)
+    return this.queued(async () => {
+      const form = new FormData()
+      form.set("chat_id", String(chat))
+      form.set("caption", html)
+      form.set("parse_mode", "HTML")
+      form.set("document", new Blob([text], { type: "text/markdown" }), name)
+      const sent = await this.api("sendDocument", form)
       if (target) this.remember(chat, sent.message_id, target)
       return sent.message_id
     })

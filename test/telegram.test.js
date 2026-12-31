@@ -27,9 +27,9 @@ function fakeTelegram(answers = {}) {
       return { ok: true, arrayBuffer: async () => new TextEncoder().encode(`data of ${name}`).buffer }
     }
     const method = url.split('/').pop()
-    const body = JSON.parse(init.body)
+    const body = init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(init.body) // a file comes as a form
     if (method === 'getUpdates') return new Promise(() => {})
-    const answer = answers[method] ? answers[method](body) : { ok: true, result: method === 'sendMessage' ? { message_id: (next += 1) } : method === 'getFile' ? { file_path: `files/${body.file_id}` } : true }
+    const answer = answers[method] ? answers[method](body) : { ok: true, result: ['sendMessage', 'sendDocument'].includes(method) ? { message_id: (next += 1) } : method === 'getFile' ? { file_path: `files/${body.file_id}` } : true }
     calls.push({ url, method, body, result: answer.result })
     return { json: async () => answer }
   }
@@ -138,10 +138,12 @@ function sessions(t) {
   const starts = []
   const past = []
   const inside = new Map()
+  const written = new Map() // uri of a session -> { id, text }: its last answer
   const resumed = []
   const terminals = {
     previous: async () => past,
     agents: async () => new Map(inside),
+    answer: async (uri) => written.get(uri) || null,
     resume: async (item) => {
       resumed.push(item.uri)
       const [provider, session] = item.uri.split(':')
@@ -159,7 +161,7 @@ function sessions(t) {
   }
   const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, resumed, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, written, resumed, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -221,6 +223,45 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   shell.done = true
   await look(31_000)
   assert.match(sent().at(-1).body.text, /claude · shop<\/b> ended\./)
+})
+
+test('the whole last answer of a coding agent comes as a .md file before the screen, once', async (t) => {
+  const { sent, calls, shell, inside, written, emitted, look, bot } = sessions(t)
+  inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login' })
+  written.set('claude:s9', { id: 'u1', text: '# Done\n\nThe login works.\n\n' + 'More.\n'.repeat(1000) })
+  const turn = async (from) => {
+    shell.lastUserInputAt = from
+    shell.monitor = `typed ${from}`
+    await look(from)
+    shell.monitor = `answer ${from}`
+    await look(from + 2600)
+    await look(from + 6000)
+  }
+  await look(1000)
+  await turn(2000)
+  const files = calls.filter((call) => call.method === 'sendDocument')
+  assert.equal(files.length, 1)
+  const [file] = files
+  assert.deepEqual([file.body.chat_id, file.body.parse_mode, file.body.document.name], [String(OWNER), 'HTML', 'answer.md'])
+  assert.match(file.body.caption, /Fix login/)
+  const text = await file.body.document.text()
+  assert.equal(text.startsWith('# Done\n\nThe login works.'), true)
+  assert.equal(text.length > 5000, true) // all of it, where a message holds 4096
+  const order = calls.map((call) => call.method).filter((method) => ['sendDocument', 'sendMessage'].includes(method))
+  assert.deepEqual(order, ['sendDocument', 'sendMessage']) // the screen with its keys comes last
+  assert.match(sent().at(-1).body.text, /waits\./)
+
+  // a reply to the file goes into the terminal
+  await bot.handle(says(OWNER, 'thanks', { reply_to_message: { message_id: file.result.message_id } }))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.deepEqual(emitted.map((item) => item.emit), ['thanks', '\r'])
+
+  await turn(20_000) // waits again, for a question: the same answer is not sent twice
+  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 1)
+  assert.equal(sent().filter((call) => /waits\./.test(call.body.text)).length, 2)
+  written.set('claude:s9', { id: 'u2', text: 'Next answer' })
+  await turn(40_000)
+  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 2)
 })
 
 test('a script nobody typed in stays silent', async (t) => {

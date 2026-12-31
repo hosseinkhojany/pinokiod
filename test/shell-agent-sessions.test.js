@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
-const { agentSessions } = require('../server/lib/shell_agent_sessions')
+const { agentSessions, lastAnswer } = require('../server/lib/shell_agent_sessions')
 
 const proc = (pid, ppid) => [pid, { pid, ppid }]
 const sampler = (list) => ({ getSnapshot: async () => ({ available: true, processes: new Map(list) }) })
@@ -38,4 +38,34 @@ test('the newest session wins, and nothing is found without sessions or a proces
   assert.equal((await agentSessions([shell('one', 10)], processes, dir)).get('one').uri, 'claude:new')
   assert.equal((await agentSessions([shell('one', 10)], processes, path.join(dir, 'missing'))).size, 0)
   assert.equal((await agentSessions([shell('one', 10)], { getSnapshot: async () => ({ available: false }) }, dir)).size, 0)
+})
+
+// The transcript of a session: ~/.claude/projects/<folder>/<sessionId>.jsonl
+function transcript(t, name, entries, raw = '') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'answers-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'C--shop'))
+  fs.writeFileSync(path.join(root, 'C--shop', `${name}.jsonl`), raw + entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n')
+  return root
+}
+const said = (uuid, ...blocks) => ({ type: 'assistant', uuid, message: { content: blocks.map((block) => (typeof block === 'string' ? { type: 'text', text: block } : block)) } })
+const asked = (text) => ({ type: 'user', message: { content: text } })
+
+test('the last answer is the text after the last tool result, with all of it', async (t) => {
+  const root = transcript(t, 'abc', [
+    asked('first'), said('a1', 'An old answer.'),
+    asked('second'), said('a2', 'I will look.', { type: 'tool_use', name: 'Read' }), { type: 'user', message: { content: [{ type: 'tool_result' }] } },
+    said('a3', { type: 'thinking', thinking: 'hm' }), said('a4', '# Done\n\nIt works.', 'Second part.'),
+    { ...said('x1', 'A sub-agent talks.'), isSidechain: true }, { type: 'system', content: 'stop hook' },
+  ], 'not json\n')
+  assert.deepEqual(await lastAnswer('claude:abc', root), { id: 'a4', text: '# Done\n\nIt works.\n\nSecond part.' })
+})
+
+test('there is no answer while a turn works, for another agent, or for a session without a file', async (t) => {
+  const root = transcript(t, 'abc', [asked('first'), said('a1', 'Old.'), asked('second'), said('a2', { type: 'tool_use', name: 'Bash' })])
+  assert.equal(await lastAnswer('claude:abc', root), null) // asked, and no text yet
+  assert.equal(await lastAnswer('claude:other', root), null)
+  assert.equal(await lastAnswer('codex:abc', root), null)
+  assert.equal(await lastAnswer('claude:../abc', root), null)
+  assert.equal(await lastAnswer('claude:abc', path.join(root, 'missing')), null)
 })

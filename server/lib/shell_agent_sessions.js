@@ -45,4 +45,49 @@ async function agentSessions(shells, sampler, dir = path.join(os.homedir(), ".cl
   return found
 }
 
-module.exports = { agentSessions }
+const TAIL = 1024 * 1024 // a transcript grows to many MB; the end of it holds the last answer
+
+// What Claude Code answered at the end of its last turn, from its transcript ~/.claude/projects/<folder>/<sessionId>.jsonl:
+// the text after its last tool result or prompt. Gives { id, text }, or null when there is none (it works, or waits for a reply).
+//
+// shortcut: the folder is found by looking in each folder of ~/.claude/projects for the file; keep a map if there are many.
+async function lastAnswer(uri, root = path.join(os.homedir(), ".claude", "projects")) {
+  const [, session] = /^claude:([\w-]+)$/.exec(String(uri)) || []
+  if (!session) return null
+  let file = null
+  for (const dir of await fs.promises.readdir(root).catch(() => [])) {
+    const candidate = path.join(root, dir, `${session}.jsonl`)
+    if (await fs.promises.access(candidate).then(() => true, () => false)) file = candidate
+  }
+  if (!file) return null
+  const handle = await fs.promises.open(file, "r")
+  let lines
+  try {
+    const { size } = await handle.stat()
+    const length = Math.min(size, TAIL)
+    const buffer = Buffer.alloc(length)
+    await handle.read(buffer, 0, length, size - length)
+    lines = buffer.toString("utf8").split("\n").slice(size > TAIL ? 1 : 0) // the first line can be cut
+  } finally {
+    await handle.close()
+  }
+  let id = ""
+  let texts = []
+  for (const line of lines) {
+    let entry
+    try { entry = JSON.parse(line) } catch (_) { continue }
+    if (!entry || entry.isSidechain) continue // a sub-agent has its own turns
+    if (entry.type === "user") texts = []
+    else if (entry.type === "assistant" && entry.message && Array.isArray(entry.message.content)) {
+      for (const block of entry.message.content) {
+        if (block && block.type === "text" && block.text && block.text.trim()) {
+          texts.push(block.text.trim())
+          id = entry.uuid || String(texts.length)
+        }
+      }
+    }
+  }
+  return texts.length ? { id, text: texts.join("\n\n") } : null
+}
+
+module.exports = { agentSessions, lastAnswer }
