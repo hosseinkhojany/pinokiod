@@ -28,3 +28,11 @@ They hold for every page, menu and window. The owner asked for them; check them 
 - Do not push to `main`.
 
 A commit on `develop` is a release: it is built and started on the computer that runs Pinokio for other people. Test before you commit: `node --test test/<name>.test.js`.
+
+## Name the session
+
+The list of sessions in Pinokio shows the title of each session. When the first message of a session is a command or a plugin, such as `/caveman`, the title is only that word, and all these sessions look the same.
+
+- At the end of every session, give it a title that says what was done, for example "Open dialogs without a grey background". This is a must when the first message is a command or a plugin.
+- In Claude Code use `/rename <title>`. Other agents use their own way to set the title.
+- Keep it short, in plain words, about the work and not about the tool.
