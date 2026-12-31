@@ -230,7 +230,7 @@ test('the pages offer what the role can use', async (t) => {
   const at = `/projects/${shop.id}/workspaces/${open.id}`
   const page = async (as) => (await ask(at, { as })).page()
   const has = (document, selector) => !!document.querySelector(selector)
-  const seen = (document) => ['[data-workspace-run]', '[data-workspace-delete]', 'a[href*="-terminal?"]', '[data-project-tools]', '.main-sidebar', '[action="/access/sign-out"]'].map((selector) => has(document, selector))
+  const seen = (document) => ['iframe.project-files', '[data-workspace-delete]', 'a[href*="-terminal?"]', '[data-project-tools]', '.main-sidebar', '[action="/access/sign-out"]'].map((selector) => has(document, selector))
   assert.deepEqual(seen(await page(undefined)), [true, true, false, true, true, false])
   assert.deepEqual(seen(await page(dev)), [true, true, true, false, false, true])
   const own = await page(viewer)
@@ -238,7 +238,7 @@ test('the pages offer what the role can use', async (t) => {
   assert.equal(own.querySelector('.task-list-link, a[href^="/shell/"]').getAttribute('href').split('?')[0], `/shell/workspace-${open.id}`)
   assert.match(own.querySelector('header').textContent, /<b>Vi<\/b>/)
   const project = (await ask(`/projects/${shop.id}`, { as: viewer })).page()
-  assert.deepEqual(['[data-project-remove]', '[data-workspace-new]'].map((selector) => has(project, selector)), [false, false])
+  assert.deepEqual(['[data-project-remove]', 'iframe.project-files'].map((selector) => has(project, selector)), [false, false])
   assert.equal(has((await ask('/projects', { as: dev })).page(), '[data-project-dialog]'), false)
 })
 
@@ -297,8 +297,11 @@ test('developers run commands and terminals in the folder of their project', asy
   assert.equal((await ask(`/${terminal}`, { as: dev })).json().query.path, encodeURIComponent(shop.path))
   assert.equal((await ask(`/${terminal}`, { as: viewer })).status, 403)
   const page = (await ask(`/projects/${shop.id}`, { as: dev })).page()
-  assert.deepEqual([!!page.querySelector('[data-workspace-run]'), !!page.querySelector(`a[href^="/shell/workspace-${shop.id}-terminal"]`), !!page.querySelector(`a[href="/projects/${shop.id}/workspaces/${shop.id}/files"]`)], [true, true, true])
-  assert.equal((await ask(`/projects/${shop.id}`, { as: viewer })).page().querySelector('[data-workspace-run]'), null)
+  assert.equal(page.querySelector('iframe.project-files').getAttribute('src'), `/projects/${shop.id}/workspaces/${shop.id}/files`)
+  assert.ok(page.querySelector(`a[href^="/shell/workspace-${shop.id}-terminal"]`))
+  // what the owner runs, and their earlier sessions, are not for others
+  assert.equal(page.querySelector('[data-project-sessions]'), null)
+  assert.equal((await ask(`/projects/${shop.id}`, { as: viewer })).page().querySelector('iframe.project-files'), null)
   assert.equal((await ask(`/projects/${shop.id}/workspaces/${shop.id}/start`, { as: viewer, method: 'POST', body: { command: 'x' } })).status, 403)
   assert.equal((await ask(`/projects/${shop.id}/workspaces/${shop.id}/delete`, { as: dev, method: 'POST', body: { force: true } })).ok, undefined)
   assert.ok(fs.existsSync(shop.path))

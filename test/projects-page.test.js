@@ -18,7 +18,7 @@ const project = (data = {}, place = {}) => view('project.ejs', {
   workspaces: [],
 })
 
-async function run(t, html, { url = 'http://localhost:42000/projects', answer = () => ({ ok: true }), confirm = true } = {}) {
+async function run(t, html, { url = 'http://localhost:42000/projects', answer = () => ({ ok: true }), confirm = true, before = [] } = {}) {
   const calls = []
   const went = []
   // only the page itself: the sidebar and the bars have tests of their own
@@ -36,9 +36,15 @@ async function run(t, html, { url = 'http://localhost:42000/projects', answer = 
   // jsdom cannot leave a page: where the script goes is written down instead
   const script = read('public/projects.js').replace(/location\.href = /g, 'window.went = ')
   Object.defineProperty(window, 'went', { set: (value) => went.push(value) })
+  for (const name of before) window.eval(read(`public/${name}`))
   window.eval(script)
   const $ = (selector) => window.document.querySelector(selector)
-  const until = async (check) => { while (!check()) await new Promise((resolve) => setTimeout(resolve, 10)) }
+  const until = async (check) => {
+    for (let i = 0; !check(); i += 1) {
+      assert.ok(i < 500, `waited too long for ${check}`)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
   const type = (name, value) => {
     $(`[name=${name}]`).value = value
     $(`[name=${name}]`).dispatchEvent(new window.Event('input', { bubbles: true }))
@@ -214,11 +220,30 @@ test('a project opens in the desktop editors, with its folder', async (t) => {
   })
   const opened = []
   page.window.PinokioAgentBar = { openShell: (shell, folder) => opened.push([shell.href, folder]) }
-  const editor = () => [...page.window.document.querySelectorAll('[data-project-tools] button')].slice(2)
+  const editor = () => [...page.window.document.querySelectorAll('[data-project-tools] button')].slice(1)
   await page.until(() => editor().length)
   assert.deepEqual(editor().map((node) => node.textContent), ['VS Code'])
   editor()[0].click()
   assert.deepEqual(opened, [['/pinokio/run/plugin/vscode/pinokio.js?cwd=%2Fme%2Fa+b%26c', '/me/a b&c']])
+})
+
+test('the terminals and earlier sessions of a project are listed, and open in the docked window', async (t) => {
+  const page = await run(t, await project(), {
+    before: ['shell-sessions.js'],
+    answer: (to) => {
+      if (to === '/info/shells') return [{ id: 'shell//me/demo_dev.bash.plain?session=s1', path: '/me/demo', shell: '/bin/bash', start_time: Date.now() }]
+      if (to.startsWith('/home?')) return { items: [{ uri: 'claude:c1', name: 'Fix the login', provider_label: 'Claude', url: '/shell/terminals-claude-c1?session=c1', resume_capable: true, timestamp: Date.now() }] }
+      return { ok: true, menu: [] }
+    },
+  })
+  const opened = []
+  page.window.PinokioAgentBar = { openShell: (shell, folder) => opened.push([shell.href, shell.said, folder]) }
+  const rows = () => [...page.window.document.querySelectorAll('[data-project-sessions] .sessions-row')]
+  await page.until(() => rows().length === 2)
+  assert.ok(page.calls.some(([to]) => to.startsWith('/home?') && new URLSearchParams(to.slice(6)).get('workspace') === '/me/demo'))
+  rows().forEach((row) => row.click())
+  assert.deepEqual(opened, [['/shell/%2Fme%2Fdemo_dev.bash.plain?session=s1', '', '/me/demo'], ['/shell/terminals-claude-c1?session=c1', 'Fix the login', '/me/demo']])
+  assert.deepEqual(page.went, [])
 })
 
 test('Remove asks first', async (t) => {
@@ -257,75 +282,8 @@ async function runWorkspace(t, data, { answers = {}, confirm } = {}) {
   page.window.PinokioAgentBar = { openShell: (shell, folder) => opened.push([shell.href, folder]) }
   const asked = () => page.calls.map(([to]) => to.split('/').pop()).filter((to) => to !== 'menu')
   const button = (text) => [...page.window.document.querySelectorAll('button')].find((node) => node.textContent.trim() === text)
-  const badge = () => page.$('[data-workspace-status]').textContent
-  return { ...page, opened, asked, button, badge }
+  return { ...page, opened, asked, button }
 }
-
-test('Create workspace sends the branch and goes to the new workspace, or says why not', async (t) => {
-  let ok = false
-  const page = await run(t, await project({ branches: ['main', 'dev'] }), { answer: (to) => (to.endsWith('/workspaces') ? (ok ? { ok, workspace: { id: 'w1' } } : { ok, error: 'taken' }) : { menu: [] }) })
-  assert.deepEqual([...page.window.document.querySelectorAll('#project-branches option')].map((node) => node.value), ['main', 'dev'])
-  const create = () => page.$('[data-workspace-new]').dispatchEvent(new page.window.Event('submit', { cancelable: true }))
-  page.type('branch', 'x')
-  create()
-  await page.until(() => !page.$('[data-project-error]').hidden)
-  assert.deepEqual([page.$('[data-project-error]').textContent, page.$('[data-workspace-new] button').disabled], ['taken', false])
-  ok = true
-  create()
-  await page.until(() => page.went.length)
-  assert.deepEqual(page.calls.at(-1), ['/projects/p1/workspaces', { branch: 'x' }])
-  assert.deepEqual(page.went, ['/projects/p1/workspaces/w1'])
-  assert.equal(new JSDOM(await project({ git: false })).window.document.querySelector('[data-workspace-new]'), null)
-})
-
-test('Start runs the command and shows it, Restart and Stop follow', async (t) => {
-  const page = await runWorkspace(t, {})
-  const hidden = (text) => page.button(text).classList.contains('task-hidden')
-  assert.deepEqual([page.badge(), hidden('Stop'), hidden('Show output')], ['Stopped', true, true])
-  page.type('command', 'npm start')
-  const submit = () => page.$('[data-workspace-run]').dispatchEvent(new page.window.Event('submit', { cancelable: true }))
-  submit()
-  await page.until(() => page.button('Restart') && !page.button('Restart').disabled && !page.button('Stop').disabled)
-  assert.deepEqual(page.calls.find(([to]) => to.endsWith('/start')), ['/projects/p1/workspaces/w1/start', { command: 'npm start' }])
-  assert.deepEqual([hidden('Stop'), hidden('Show output')], [false, false])
-  assert.deepEqual([page.badge(), page.opened], ['Running', [['/shell/workspace-w1?session=w1&path=%2Fme%2Fws', '/me/ws']]])
-  submit()
-  await page.until(() => page.opened.length === 2 && !page.button('Stop').disabled)
-  assert.deepEqual(page.asked(), ['start', 'status', 'stop', 'start', 'status'])
-  page.button('Stop').click()
-  await page.until(() => page.button('Start') && !page.button('Start').disabled)
-  assert.deepEqual([page.badge(), hidden('Stop')], ['Stopped', true])
-})
-
-test('a project runs without a workspace, and Stop leaves its terminals alone', async (t) => {
-  let running = true
-  const page = await run(t, await project({}, { running, terminals: 2 }), {
-    confirm: false,
-    answer: (to) => {
-      if (to.endsWith('/stop')) running = false
-      return to === '/api/plugin/menu' ? { menu: [] } : { ok: true, workspace: workspace({ id: 'p1', main: true, running, terminals: 2 }) }
-    },
-  })
-  const stop = page.$('[data-workspace-stop]')
-  assert.equal(stop.classList.contains('task-hidden'), false)
-  stop.click() // no question: "confirm" above would answer it with no
-  await page.until(() => page.$('[data-workspace-status]').textContent === 'Stopped')
-  assert.ok(page.calls.some(([to]) => to === '/projects/p1/workspaces/p1/stop'))
-  // two terminals are open, but this does not stop them
-  assert.equal(stop.classList.contains('task-hidden'), true)
-  assert.equal(page.$('a[href="/projects/p1/workspaces/p1/files"]').textContent, 'Edit files')
-})
-
-test('open terminals are named before they are stopped, and the status follows Pinokio', async (t) => {
-  const page = await runWorkspace(t, { terminals: 2 }, { confirm: false })
-  assert.equal(page.$('[data-workspace-terminals]').textContent, '2 terminals open')
-  page.button('Stop').click()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.deepEqual(page.asked(), [])
-  const ended = await runWorkspace(t, { running: true }, { answers: { status: () => ({ ok: true, workspace: workspace() }) } })
-  assert.equal(ended.badge(), 'Running')
-  await ended.until(() => ended.badge() === 'Stopped')
-})
 
 test('Delete workspace asks, and asks again when work would be lost', async (t) => {
   const no = await runWorkspace(t, {}, { confirm: false })

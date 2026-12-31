@@ -977,6 +977,26 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
     return entries
   }
 
+  // The first and last lines of a transcript. They have all that the list of sessions shows, and
+  // the transcripts of a computer in daily use are gigabytes together.
+  const readTranscriptEnds = async (file, length = 256 * 1024) => {
+    const handle = await fs.promises.open(file, "r")
+    try {
+      const { size } = await handle.stat()
+      if (size <= length * 2) {
+        return await handle.readFile("utf8")
+      }
+      const read = async (position) => {
+        const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, position)
+        return buffer.toString("utf8", 0, bytesRead)
+      }
+      // the lines that are cut are not JSON and are left out by who reads this
+      return `${await read(0)}\n${await read(size - length)}`
+    } finally {
+      await handle.close()
+    }
+  }
+
   const extractTextContent = (value) => {
     if (!value) {
       return null
@@ -1178,6 +1198,10 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
       }
       if (/^(resume|continue|start)\.?$/i.test(summary)) {
         return "Resumed session"
+      }
+      // Claude Code writes these as the user: they say nothing about the session
+      if (/^(<|\[Request interrupted|Tool loaded\.|Base directory for this skill:|This session is being continued from)/.test(summary)) {
+        return null
       }
       return summary
     }
@@ -1978,12 +2002,13 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
         const messageRole = candidate.message && typeof candidate.message === "object" && typeof candidate.message.role === "string"
           ? candidate.message.role.toLowerCase()
           : ""
-        const isUserRecord = recordType === "user" || messageRole === "user"
+        const isUserRecord = (recordType === "user" || messageRole === "user") && candidate.isMeta !== true
         const summary = isUserRecord ? buildClaudeUserPromptSummary(candidate) : null
         return {
           id: sessionId,
           cwd: extractWorkingDirectory(candidate) || extractWorkingDirectory(record),
           summary,
+          title: trimSummary(candidate.customTitle || candidate.aiTitle, 96),
           timestamp: parseSessionTimestamp(candidate.timestamp || candidate.ts || candidate.updated_at || candidate.created_at || candidate.started_at || record.timestamp || record.ts || record.updated_at || record.created_at),
           source: candidate.source || null
         }
@@ -2378,7 +2403,9 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
             } else {
               let contents
               try {
-                contents = await fs.promises.readFile(file, "utf8")
+                contents = provider.key === "claude" && path.basename(file) !== "history.jsonl"
+                  ? await readTranscriptEnds(file)
+                  : await fs.promises.readFile(file, "utf8")
               } catch (e) {
                 continue
               }
@@ -2433,6 +2460,7 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
                   forkTemplate: provider.forkTemplate || provider.resumeTemplate || "%COMMAND% resume %SESSION_ID_JSON%",
                   cwd: existing && existing.cwd ? existing.cwd : extractedEntry.cwd,
                   summary: extractedEntry.summary || (existing && existing.summary),
+                  title: extractedEntry.title || (existing && existing.title) || null,
                   timestamp: existing ? Math.max(existing.timestamp || 0, ts) : ts,
                   source: existing ? existing.source : file,
                   source_kind: existingSourceKind || extractedSourceKind || null,
@@ -2607,7 +2635,7 @@ const createTerminalSessionHelpers = ({ kernel, fs, path, os, crypto }) => {
         const forkCapable = false
         const forkDisabledReason = "Fork disabled in workspace mode."
         const shortId = entry.id.slice(0, 12)
-        const title = trimSummary(entry.summary, 96) || `${entry.providerLabel}: ${shortId}`
+        const title = entry.title || trimSummary(entry.summary, 96) || `${entry.providerLabel}: ${shortId}`
         const buildShellRoute = (command, sessionValue) => {
           const params = new URLSearchParams()
           params.set("path", workingDirectory)

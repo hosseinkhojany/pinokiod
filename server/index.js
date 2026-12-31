@@ -186,7 +186,8 @@ class Server {
 //    this.tunnels = {}
     this.version = {
       pinokiod: packagejson.version,
-      pinokio: config.version
+      pinokio: config.version,
+      build: config.build
     }
 
     this.newsfeed = config.newsfeed

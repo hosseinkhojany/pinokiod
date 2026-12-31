@@ -1079,7 +1079,7 @@ document.addEventListener('DOMContentLoaded', function() {
         <div class='item settings-static'>
           <span class='settings-static-label'>Version</span>
           <% if (version.pinokio) { %>
-            <div class='settings-static-value'><%=version.pinokio%> (server: <%=version.pinokiod%>)</div>
+            <div class='settings-static-value'><%=version.pinokio%><%=version.build ? ` build ${version.build}` : ""%> (server: <%=version.pinokiod%>)</div>
           <% } else { %>
             <div class='settings-static-value'>(server: <%=version.pinokiod%>)</div>
           <% } %>

@@ -1873,6 +1873,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 })
 
 </script>
+<link href="/shell-sessions.css" rel="stylesheet">
 </head>
 <body class='<%=theme%>' data-agent="<%=agent%>" data-task-save-cwd="<%= cwd || '' %>" data-task-save-workspaces-root="<%= taskSaveWorkspacesRoot || '' %>">
   <% if (target === "_top") { %>
@@ -1897,6 +1898,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       <div class='hidden btn stopped-btn'>
         <span class='stopped'><i class="fa-solid fa-hand"></i> Stopped</span>
       </div>
+      <div class='sessions' id='sessions' data-id="<%= id %>" data-cwd="<%= cwd || '' %>" hidden>
+        <button class='btn' id='sessions-btn' type='button' aria-expanded='false' title='Sessions in this folder'><i class="fa-solid fa-layer-group"></i> Sessions<span id='sessions-count'></span></button>
+        <div id='sessions-menu' hidden></div>
+      </div>
       <div id='status-window'></div>
       <div id='progress-window' class='hidden'><div id='progress-bar'></div></div>
       <% if (target === "_top") { %>
@@ -1912,5 +1917,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     <div id='terminal'></div>
   </div>
   <footer><b>Ready</b></footer>
+  <script src="/shell-sessions.js"></script>
 </body>
 </html>

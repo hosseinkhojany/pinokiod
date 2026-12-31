@@ -3454,3 +3454,7 @@ body.dark.main-sidebar-page.plugin-page.task-launcher-page::before,
 body.dark.main-sidebar-page.connect-page.task-launcher-page::before {
   background: var(--task-bg);
 }
+
+/* long names are cut, they do not make the page wider */
+.project-sessions { max-height: 40vh; overflow-y: auto; contain: inline-size; }
+.project-files { display: block; width: 100%; height: 70vh; min-height: 420px; border: 1px solid var(--task-border); border-radius: 12px; }

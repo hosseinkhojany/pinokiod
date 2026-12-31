@@ -326,13 +326,14 @@ const ELSEWHERE_SHELL = { id: 'shell/tmp_dev.bash.plain?session=s3', path: '/som
 
 test('a shell running in Pinokio\'s own folder is listed, under its own heading', async (t) => {
   const p = await dock(t, { shells: [HOME_SHELL, APP_SHELL, ELSEWHERE_SHELL], homeDir: '/home' })
-  assert.equal(p.count(), 2)
-  assert.deepEqual((await p.titles()).sort(), ['Demo App', 'Pinokio home'])
+  assert.equal(p.count(), 3)
+  assert.deepEqual((await p.titles()).sort(), ['Demo App', 'Pinokio home', 'Projects and workspaces'])
 })
 
-test('where Pinokio\'s own folder is not known, only shells inside apps are listed', async (t) => {
-  const p = await dock(t, { shells: [HOME_SHELL, APP_SHELL, ELSEWHERE_SHELL] })
+test('a shell in a project, which can be anywhere, is listed; a script that an app runs is not', async (t) => {
+  const p = await dock(t, { shells: [ELSEWHERE_SHELL, { id: 'start.js', path: '/somewhere/else', start_time: 4 }], homeDir: '/home' })
   assert.equal(p.count(), 1)
+  assert.deepEqual(await p.titles(), ['Projects and workspaces'])
 })
 
 test('a shell picked on home opens in the docked window, with a session of its own', async (t) => {

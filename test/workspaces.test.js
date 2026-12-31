@@ -278,11 +278,6 @@ test('the routes create, run and delete, and answer only the pages of Pinokio', 
   assert.equal((await post(`${at}/start`, { command: 'run' })).workspace.running, true)
   assert.equal((await (await fetch(`${url}${at}/status`)).json()).workspace.running, true)
   assert.equal((await post(`${home}/remove`)).status, 409)
-  let list = await page(home)
-  assert.equal(list.querySelector(`a[href="/projects${at}"] .task-badge`).textContent, 'Running')
-  // main and x are open already, so they are not offered
-  git(all.folder, 'branch', 'free')
-  assert.deepEqual([...(await page(home)).querySelectorAll('#project-branches option')].map((node) => node.value), ['free'])
   for (const headers of [{ Origin: 'https://evil.example' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
     for (const to of [`${home}/workspaces`, `${at}/start`, `${at}/stop`, `${at}/delete`]) assert.equal((await post(to, { command: 'x', force: true }, headers)).status, 403)
     assert.equal((await fetch(url + at, { headers })).status, 403)

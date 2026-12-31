@@ -107,15 +107,15 @@ test('app page: sessions that run only in other places are counted and listed', 
   const p = await page(t, { app: true, shells: [OTHER_APP, WORKSPACE] })
   assert.equal(p.count(), 2)
   await p.open()
-  assert.deepEqual(p.titles(), ['Workspaces', 'Other App'])
+  assert.deepEqual(p.titles(), ['Projects and workspaces', 'Other App'])
 })
 
 test('app page: the list starts with this app\'s sessions, then the other places', async (t) => {
   const p = await page(t, { app: true, shells: EVERYTHING })
   await p.open()
-  assert.deepEqual(p.titles(), ['This app', 'Workspaces', 'Other App'])
+  assert.deepEqual(p.titles(), ['This app', 'Projects and workspaces', 'Other App'])
   const rows = Array.from(p.list().children)
-  const firstOther = rows.findIndex((node) => node.textContent === 'Workspaces')
+  const firstOther = rows.findIndex((node) => node.textContent === 'Projects and workspaces')
   // this app's shell and its agent, before any other place's heading
   assert.equal(rows.slice(1, firstOther).length, 2)
   assert.equal(p.list().querySelectorAll('.agent-dock__liststop').length, 4, 'every row has Stop')
@@ -124,7 +124,7 @@ test('app page: the list starts with this app\'s sessions, then the other places
 test('home page: no "This app" heading, an app\'s sessions stay under the app', async (t) => {
   const p = await page(t, { shells: EVERYTHING })
   await p.open()
-  assert.deepEqual(p.titles(), ['Workspaces', 'demo', 'Other App'])
+  assert.deepEqual(p.titles(), ['Projects and workspaces', 'demo', 'Other App'])
 })
 
 test('app page: the count follows a session that ends in another place', async (t) => {

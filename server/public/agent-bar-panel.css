@@ -159,6 +159,71 @@ html.agent-bar-panel-still body.main-sidebar-page > main {
   background: var(--abp-surface);
 }
 
+/* the shells of a window, as tabs along its top */
+.agent-dock__strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--abp-border);
+}
+.agent-dock__strip-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--abp-muted);
+}
+.agent-dock__strip-tab[data-active="true"] {
+  background: var(--abp-chip);
+  color: var(--abp-text);
+  font-weight: 600;
+}
+.agent-dock__strip-tab:hover {
+  background: var(--abp-chip-hover);
+}
+.agent-dock__strip-tab button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+.agent-dock__strip-main {
+  height: 100%;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.agent-dock__strip-x {
+  width: 18px;
+  height: 18px;
+  margin-right: 3px;
+  padding: 0;
+  border-radius: 4px;
+  font-size: 9px;
+}
+.agent-dock__strip-x:hover {
+  background: var(--abp-chip-hover);
+}
+.agent-bar-panel .agent-dock__strip-add {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.agent-bar-panel .agent-dock__sessions {
+  top: 84px;
+  right: auto;
+  left: 8px;
+  width: min(380px, calc(100% - 16px));
+  max-height: 60%;
+  overflow-y: auto;
+}
+
 /* the count in the bar: "3 running" */
 .agent-bar__running-word {
   margin-left: -2px;

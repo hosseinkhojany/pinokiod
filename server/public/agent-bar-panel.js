@@ -152,7 +152,7 @@
   let tabs = read(STORE_TABS, []);
   if (!Array.isArray(tabs)) tabs = [];
   const MAX_OPEN = 4;
-  const wins = new Map(); // key -> { key, element, part, session, embedTimer, watched, awaiting }
+  const wins = new Map(); // key -> { key, element, part, session, frames, embedTimer, watchedDocs, awaiting }
   let frontKey = '';
   let zCounter = tabs.reduce((highest, tab) => Math.max(highest, tab.z || 0), 0);
   const tabOf = (key) => tabs.find((tab) => tab.key === key) || null;
@@ -266,12 +266,12 @@
         }, place));
         return;
       }
-      // A shell the user opened inside an app or in Pinokio's own folder.
-      // Anything else (an app's own running scripts) was not started from a bar
-      // and is not listed.
+      // A shell the user opened inside an app, in a project or workspace, or in
+      // Pinokio's own folder. Anything else (an app's own running scripts) was
+      // not started from a bar and is not listed.
       if (!id.startsWith('shell/')) return;
       const place = placeOf(shell.path);
-      if (place.placeKind !== 'app' && place.placeKind !== 'home') return;
+      if (!['app', 'workspace', 'home'].includes(place.placeKind)) return;
       if (seen.has(id)) return;
       seen.add(id);
       const idQuery = id.indexOf('?');
@@ -286,7 +286,8 @@
         start: shell.start_time,
         shellId,
         shellSession,
-        url: '',
+        // the menu of a project (see shellUrl) does not have all of its shells
+        url: place.placeKind === 'workspace' ? shellPage(shellId, shellSession) : '',
         fullUrl: '',
         appHref: place.placeKind === 'app' ? `/p/${encodeURIComponent(place.folder)}` : '',
       }, place));
@@ -295,8 +296,12 @@
     return found;
   }
 
-  // A shell's page is only known to its app's own menu.
-  function shellUrl(session) {
+  // The page of a running shell: it attaches to the shell.
+  const shellPage = (shellId, session) => `/shell/${encodeURIComponent(shellId.slice('shell/'.length))}${session ? `?session=${encodeURIComponent(session)}` : ''}`;
+
+  // A shell's page is only known to its app's own menu. `any` takes the first
+  // shell of that menu when this one is not in it.
+  function shellUrl(session, any) {
     if (!shellMenus.has(session.rootPath)) {
       shellMenus.set(session.rootPath, fetch(`/api/plugin/menu?workspace=${encodeURIComponent(session.rootPath)}`)
         .then((response) => (response.ok ? response.json() : null))
@@ -316,7 +321,7 @@
           }
         }
         return shellId.split('?')[0] === session.shellId;
-      });
+      }) || (any ? items.find((item) => item && typeof item.href === 'string' && item.href.trim().startsWith('/shell/')) : null);
       if (!match) return '';
       const url = new URL(match.href.trim(), window.location.origin);
       if (session.shellSession) url.searchParams.set('session', session.shellSession);
@@ -539,7 +544,7 @@
     const list = listed().filter((session) => !isHere(session));
     const workspaces = list.filter((session) => session.placeKind === 'workspace');
     if (workspaces.length) {
-      target.appendChild(H.el('div', 'agent-bar__menu-title', 'Workspaces'));
+      target.appendChild(H.el('div', 'agent-bar__menu-title', 'Projects and workspaces'));
       workspaces.forEach((session) => target.appendChild(rowFor(session, on)));
     }
     const places = [];
@@ -569,8 +574,22 @@
     return button;
   }
 
+  // A page of a window: the window's own session, or a shell added beside it.
+  function frameFor(win, key) {
+    const frame = document.createElement('iframe');
+    frame.className = 'agent-bar-panel__frame';
+    frame.title = 'Agent session';
+    frame.setAttribute('allow', 'fullscreen *;');
+    frame.setAttribute('allowfullscreen', '');
+    // a page that is not showing is styled when it is brought back (see activate)
+    frame.addEventListener('load', () => { if (win.part.frame === frame) embed(win); });
+    win.frames.set(key, frame);
+    return frame;
+  }
+
   // One window, for one session. It is built the first time its session is opened
   // and removed when its tab is closed; minimised, it stays loaded and out of sight.
+  // A shell window can hold more shells in the same folder, as tabs along its top.
   function createWindow(key) {
     const element = H.el('aside', 'agent-bar-panel');
     element.setAttribute('aria-label', 'Agent session');
@@ -630,12 +649,18 @@
       iconButton('Minimise', 'fa-solid fa-minus', () => minimise(key)),
       part.wide,
       iconButton('Close (keeps running)', 'fa-solid fa-xmark', () => close(key)));
-    part.frame = document.createElement('iframe');
-    part.frame.className = 'agent-bar-panel__frame';
-    part.frame.title = 'Agent session';
-    part.frame.setAttribute('allow', 'fullscreen *;');
-    part.frame.setAttribute('allowfullscreen', '');
-    element.append(header, part.moreMenu, part.frame);
+    // The window shows one page at a time: the session it was opened for, or one of
+    // the shells added beside it (`tab.members`, see activate). `part.frame` is the
+    // page showing; the others stay loaded, hidden.
+    win.frames = new Map();
+    win.watchedDocs = new WeakSet();
+    part.strip = H.el('div', 'agent-dock__strip');
+    part.strip.hidden = true;
+    // the running and earlier sessions of the folder (shell-sessions.js), to open as tabs
+    part.sessions = H.el('div', 'agent-dock__more agent-dock__sessions');
+    part.sessions.hidden = true;
+    part.frame = frameFor(win, key);
+    element.append(header, part.moreMenu, part.sessions, part.strip, part.frame);
     document.body.appendChild(element);
     // the edge to drag when docked to the side
     part.resizer = H.el('div', 'agent-dock__resizer');
@@ -646,7 +671,6 @@
     element.appendChild(part.resizer);
     bindResizer(win);
     bindFloatGrips(win);
-    part.frame.addEventListener('load', () => embed(win));
     // A narrow window keeps room for the title: under 600px "Open ..." moves into
     // the more menu, and under 440px Stop is its icon (see the styles).
     const fitHeader = () => {
@@ -683,7 +707,7 @@
       return { title: said ? snippet(said, 70) : agent, sub: said ? `${agent} · started ${H.timeAgo(session.start)}` : `started ${H.timeAgo(session.start)}` };
     }
     if (session.placeKind === 'workspace') {
-      return { title: said ? snippet(said, 70) : `Workspace ${session.placeName}`, sub: said ? `${agent} · ${session.placeName}` : `${agent} · started ${H.timeAgo(session.start)}` };
+      return { title: said ? snippet(said, 70) : session.kind === 'shell' ? session.placeName : `Workspace ${session.placeName}`, sub: said ? `${agent} · ${session.placeName}` : `${agent} · started ${H.timeAgo(session.start)}` };
     }
     const name = session.placeKind === 'plugin' ? `Plugin: ${session.placeName}` : session.placeName;
     return { title: name, sub: said ? `${agent} · ${snippet(said, 60)}` : `${agent} · started ${H.timeAgo(session.start)}` };
@@ -795,6 +819,18 @@
     const settings = options || {};
     // a desktop app's launch has a card of its own and no window (agent-bar-launch.js)
     if (settings.launchUrl && !settings.window && window.PinokioAgentBarLaunch && window.PinokioAgentBarLaunch.take(session, settings.launchUrl, { tools, open, show })) return;
+    // a shell that lives as a tab of another window: that window comes forward on it
+    const host = tabs.find((item) => (item.members || []).some((member) => member.key === session.key));
+    if (host) {
+      host.active = session.key;
+      const hostWin = wins.get(host.key);
+      if (host.open && hostWin) {
+        activate(hostWin, session.key);
+        focus(host.key);
+        wantKeyboard(host.key);
+      } else pickTab(host);
+      return;
+    }
     syncTop();
     let tab = tabOf(session.key);
     const fresh = !tab || !tab.open;
@@ -816,29 +852,20 @@
     if (fresh && !tab.docked) fitRow(true);
     tab.open = true;
     const win = wins.get(tab.key) || createWindow(tab.key);
-    const part = win.part;
     win.session = Object.assign({}, session, { startedHere });
-    const info = describe(win.session);
-    part.icon.textContent = '';
-    part.icon.appendChild(H.toolIcon({ iconSrc: session.iconSrc, iconClass: session.iconClass }));
-    part.title.textContent = info.title;
-    part.sub.textContent = info.sub;
-    // where this session lives
-    const place = where(win.session);
-    part.open.hidden = !place;
-    if (place) part.open.textContent = place.label;
-    part.whereRow.dataset.none = String(!place);
-    if (place) part.whereRow.lastChild.textContent = place.label;
-    disarm(part.stop);
+    renderHeader(win);
     setMore(win, false);
+    // the window's own page (another of its pages may be the one showing)
+    const own = win.frames.get(tab.key);
     const frameUrl = settings.launchUrl || session.url;
-    if (frameUrl && (settings.launchUrl || !part.frame.dataset.url)) {
-      part.frame.dataset.url = frameUrl;
+    if (frameUrl && (settings.launchUrl || !own.dataset.url)) {
+      own.dataset.url = frameUrl;
       // Restoring a session must leave focus on the page that just opened.
-      part.frame.toggleAttribute('data-skip-startup-focus', settings.still === true);
-      part.frame.src = frameUrl;
+      own.toggleAttribute('data-skip-startup-focus', settings.still === true);
+      own.src = frameUrl;
       embedSoon(win);
     }
+    syncMembers(win);
     win.element.dataset.docked = String(tab.docked === true);
     applyBox(win, tab, settings.keep);
     syncWide(win);
@@ -853,6 +880,192 @@
     if (menuOpen) renderMenu();
     // opened by you (a tab, a row, a send), not brought back by a page change
     if (!settings.still) wantKeyboard(tab.key);
+  }
+
+  // The window's header, for the session that is showing.
+  function renderHeader(win) {
+    const part = win.part;
+    const session = win.session;
+    const info = describe(session);
+    part.icon.textContent = '';
+    part.icon.appendChild(H.toolIcon({ iconSrc: session.iconSrc, iconClass: session.iconClass }));
+    part.title.textContent = info.title;
+    part.sub.textContent = info.sub;
+    // where this session lives
+    const place = where(session);
+    part.open.hidden = !place;
+    if (place) part.open.textContent = place.label;
+    part.whereRow.dataset.none = String(!place);
+    if (place) part.whereRow.lastChild.textContent = place.label;
+    disarm(part.stop);
+  }
+
+  // ---- tabs inside a window ---------------------------------------------------
+  // A shell window holds more shells of its folder: `tab.members` are the shells
+  // added beside the window's own, `tab.active` is the one showing (the window's
+  // own when it is not set). Each has a page of its own, loaded once and then
+  // only hidden or shown, so a shell never restarts when you switch.
+  const sessionsOf = (tab) => [tab].concat(tab.members || []);
+
+  // Brings the pages in line with `tab.members`: a page for each shell that is
+  // still running, none for one that has ended (loading it would start it again).
+  function syncMembers(win) {
+    const tab = tabOf(win.key);
+    if (!tab) return;
+    tab.members = (tab.members || []).filter((member) => {
+      const keep = sessions.some((item) => item.key === member.key) || inGrace(member);
+      if (!keep) removeFrame(win, member.key);
+      return keep;
+    });
+    tab.members.forEach((member) => {
+      if (win.frames.has(member.key) || !member.url) return;
+      const frame = frameFor(win, member.key);
+      frame.hidden = true;
+      frame.dataset.url = member.url;
+      frame.setAttribute('data-skip-startup-focus', '');
+      frame.src = member.url;
+      win.part.frame.after(frame);
+    });
+    activate(win, win.frames.has(tab.active) ? tab.active : tab.key);
+  }
+  function removeFrame(win, key) {
+    const frame = win.frames.get(key);
+    if (!frame) return;
+    win.frames.delete(key);
+    frame.remove();
+  }
+
+  // Shows one page of the window and the header of its session.
+  function activate(win, key, byYou) {
+    const tab = tabOf(win.key);
+    const frame = win.frames.get(key);
+    if (!tab || !frame) return;
+    const data = sessionsOf(tab).find((item) => item.key === key);
+    if (!data) return;
+    win.frames.forEach((item, name) => { item.hidden = name !== key; });
+    win.part.frame = frame;
+    tab.active = key;
+    const live = sessions.find((item) => item.key === key);
+    win.session = Object.assign({}, data, live || {}, { startedHere: data.startedHere || 0 });
+    renderHeader(win);
+    setMore(win, false);
+    renderStrip(win);
+    saveTabs();
+    embed(win);
+    if (byYou) wantKeyboard(win.key);
+  }
+
+  function renderStrip(win) {
+    const tab = tabOf(win.key);
+    const strip = win.part.strip;
+    if (!tab) return;
+    const all = sessionsOf(tab);
+    // only a shell can be added to; an agent's window stays as it was
+    const canAdd = tab.kind === 'shell' && Boolean(tab.rootPath);
+    strip.hidden = !canAdd && all.length < 2;
+    strip.textContent = '';
+    all.forEach((data, index) => {
+      const item = H.el('div', 'agent-dock__strip-tab');
+      item.dataset.active = String(data.key === (tab.active || tab.key));
+      const said = asked[data.key];
+      const main = H.el('button', 'agent-dock__strip-main', said ? snippet(said, 24) : `${data.label || 'Shell'} ${index + 1}`);
+      main.type = 'button';
+      main.title = describe(data).title;
+      main.addEventListener('click', () => activate(win, data.key, true));
+      item.appendChild(main);
+      // the window's own shell has no x: closing the window does that
+      if (index > 0) {
+        const x = H.el('button', 'agent-dock__strip-x');
+        x.type = 'button';
+        x.title = 'Close this tab (the shell keeps running)';
+        x.setAttribute('aria-label', 'Close this tab');
+        x.appendChild(H.faIcon('fa-solid fa-xmark'));
+        x.addEventListener('click', () => closeMember(win, data.key, true));
+        item.appendChild(x);
+      }
+      strip.appendChild(item);
+    });
+    if (canAdd) {
+      const add = iconButton('New shell in this folder', 'fa-solid fa-plus', () => addShell(win));
+      add.classList.add('agent-dock__strip-add');
+      strip.appendChild(add);
+      if (window.PinokioShellSessions) {
+        const list = iconButton('Running and previous sessions in this folder', 'fa-solid fa-clock-rotate-left', () => setSessions(win, win.part.sessions.hidden));
+        list.classList.add('agent-dock__strip-add', 'agent-dock__strip-list');
+        strip.appendChild(list);
+      }
+    }
+  }
+
+  // A new shell in the folder of the window, of the same kind as the window's own
+  // if it can be, with a session of its own.
+  function addShell(win) {
+    const tab = tabOf(win.key);
+    if (!tab) return;
+    shellUrl(Object.assign({}, tab, { shellSession: H.newSession() }), true).then((address) => {
+      if (!address || !addTab(win, address, 'Shell')) toast('Could not open a new shell.');
+    });
+  }
+
+  // Puts the shell at `address` in the window as a tab, and shows it. One that is
+  // on screen already, here or in a window of its own, comes forward instead.
+  function addTab(win, address, label, said) {
+    const tab = tabOf(win.key);
+    const session = tab && wins.has(win.key) ? sessionAt(new URL(address, window.location.origin), label, tab.rootPath) : null;
+    if (!session) return false;
+    if (said) {
+      asked[session.key] = said;
+      write(STORE_ASKED, asked);
+    }
+    if (win.frames.has(session.key)) {
+      activate(win, session.key, true);
+      return true;
+    }
+    if (tabOf(session.key) || tabs.some((item) => (item.members || []).some((member) => member.key === session.key))) {
+      open(session);
+      return true;
+    }
+    const member = stored(Object.assign({}, session, { url: address, startedHere: Date.now() }));
+    tab.members = (tab.members || []).concat(member);
+    const frame = frameFor(win, member.key);
+    frame.hidden = true;
+    frame.dataset.url = address;
+    frame.src = address;
+    win.part.frame.after(frame);
+    activate(win, member.key, true);
+    embedSoon(win);
+    [1500, 4000].forEach((delay) => window.setTimeout(refresh, delay));
+    return true;
+  }
+
+  // The list under the button in the strip: a pick opens as a tab of this window.
+  function setSessions(win, open) {
+    const target = win.part.sessions;
+    target.hidden = !open;
+    const tab = tabOf(win.key);
+    if (!open || !tab) return;
+    window.PinokioShellSessions.list(target, {
+      folder: tab.rootPath,
+      current: win.session && win.session.kind === 'shell' ? shellKey(win.session.shellId, win.session.shellSession) : '',
+      pick: (item) => {
+        setSessions(win, false);
+        addTab(win, item.href, item.label, item.said);
+      },
+    }).read();
+  }
+
+  // Takes the tab away; the shell is not touched.
+  function closeMember(win, key, byYou) {
+    const tab = tabOf(win.key);
+    if (!tab) return;
+    const all = sessionsOf(tab);
+    const at = all.findIndex((item) => item.key === key);
+    tab.members = (tab.members || []).filter((member) => member.key !== key);
+    removeFrame(win, key);
+    const next = tab.active === key ? all[Math.max(0, at - 1)].key : tab.active;
+    activate(win, win.frames.has(next) ? next : tab.key, byYou);
+    renderChip();
+    if (menuOpen) renderMenu();
   }
 
   // ---- the dock ---------------------------------------------------------------
@@ -962,7 +1175,7 @@
         Promise.resolve(socket.run(request, () => {})).then(done, done);
         window.setTimeout(done, 4000);
         // it is gone from here at once; the list is read again to confirm
-        close(session.key);
+        closeStopped(session.key);
         sessions = sessions.filter((item) => item.ref !== live.ref);
         lastLook = ''; // taken off the list here, before the server has: the next look redraws whatever it shows
         renderChip();
@@ -1176,7 +1389,7 @@
   // after it loads (it may ask for permission first), so until there is one the
   // page is watched for it.
   function watchTerminal(win, doc) {
-    if (win.watched === doc) return;
+    if (win.watchedDocs.has(doc)) return;
     const term = terminalOf(doc.defaultView);
     if (!term || typeof term.onRender !== 'function') {
       if (win.awaiting && win.awaiting.doc === doc) return;
@@ -1188,7 +1401,7 @@
     }
     if (win.awaiting) win.awaiting.observer.disconnect();
     win.awaiting = null;
-    win.watched = doc;
+    win.watchedDocs.add(doc);
     let due = 0;
     term.onRender(() => {
       if (due) return;
@@ -1350,7 +1563,16 @@
     if (!document.querySelector('.agent-bar__top')) return false;
     let href = shell.href;
     if (!href.includes('session=')) href += `${href.includes('?') ? '&' : '?'}session=${encodeURIComponent(H.newSession())}`;
-    return openFromUrl(href, { launch: true, label: shell.label, folder });
+    // the terminals of a project share one window, as its tabs
+    const place = placeOf(folder);
+    const host = place.placeKind === 'workspace' && tabs.find((tab) => tab.kind === 'shell' && tab.rootPath === place.rootPath);
+    if (host) promote(host);
+    if (host && (wins.has(host.key) || (isLive(host) && host.url))) {
+      if (host.open) focus(host.key);
+      else open(host);
+      if (addTab(wins.get(host.key), href, shell.label, shell.said)) return true;
+    }
+    return openFromUrl(href, { launch: true, label: shell.label, folder, said: shell.said });
   }
   function offerDock() {
     const drawer = document.getElementById('ask-ai-drawer');
@@ -1418,6 +1640,14 @@
     shellId: session.shellId || '', shellSession: session.shellSession || '', startedHere: session.startedHere || 0,
     ref: session.ref || '', tabUrl: session.tabUrl || '',
   });
+  const isLive = (session) => inGrace(session) || sessions.some((item) => item.key === session.key);
+  // The shell a window was opened for has ended, and others in it still run: the
+  // first of those takes its place. Only while the window is not on the page.
+  function promote(tab) {
+    const [next, ...rest] = (tab.members || []).filter(isLive);
+    if (!next || isLive(tab) || wins.has(tab.key)) return;
+    Object.assign(tab, next, { members: rest, active: tab.active === tab.key ? next.key : tab.active, ended: false });
+  }
   // Takes a tab away, and its window with it. The session is not touched.
   function removeTab(key) {
     tabs = tabs.filter((tab) => tab.key !== key);
@@ -1448,13 +1678,26 @@
       return;
     }
     tabs.slice().forEach((tab) => {
+      // a shell that was added to this window and has ended; like a window on
+      // screen, one in a window on screen stays until it is closed
+      (tab.open ? [] : tab.members || []).filter((member) => !sessions.some((item) => item.key === member.key) && !inGrace(member)).forEach((member) => {
+        const win = wins.get(tab.key);
+        if (win) closeMember(win, member.key, false);
+        else tab.members = tab.members.filter((item) => item.key !== member.key);
+      });
+      // a member that is listed refreshes `ref` for Stop
+      const showing = wins.get(tab.key);
+      if (showing && showing.session && showing.session.key !== tab.key) {
+        const liveMember = sessions.find((item) => item.key === showing.session.key);
+        if (liveMember) showing.session = Object.assign({}, showing.session, { ref: liveMember.ref, start: liveMember.start });
+      }
       const live = sessions.find((session) => session.key === tab.key);
       if (live) {
         Object.assign(tab, stored(Object.assign({}, tab, live)), { ended: false });
         // once it is listed, Stop knows what to stop
         const win = wins.get(tab.key);
-        if (win && win.session) win.session = Object.assign({}, win.session, { ref: live.ref, start: live.start });
-      } else if (tab.open || inGrace(tab)) {
+        if (win && win.session && win.session.key === live.key) win.session = Object.assign({}, win.session, { ref: live.ref, start: live.start });
+      } else if (tab.open || inGrace(tab) || (tab.members || []).length) {
         tab.ended = !inGrace(tab);
       } else {
         removeTab(tab.key);
@@ -1493,7 +1736,13 @@
       }
       return;
     }
+    promote(tab);
     const live = sessions.find((session) => session.key === tab.key) || (inGrace(tab) ? tab : null);
+    // its window is still there, with other shells in it
+    if (!live && wins.has(tab.key) && (tab.members || []).some(isLive)) {
+      open(tab);
+      return;
+    }
     if (!live) {
       removeTab(tab.key);
       return;
@@ -1505,6 +1754,23 @@
     removeTab(key);
     renderChip();
     if (menuOpen) renderMenu();
+  }
+  // A session that was stopped goes away, wherever it is: a tab in a window, or the
+  // shell a window was opened for. The other shells of that window get a new one.
+  function closeStopped(key) {
+    const host = tabs.find((item) => (item.members || []).some((member) => member.key === key));
+    if (host && wins.has(host.key)) {
+      closeMember(wins.get(host.key), key, false);
+      return;
+    }
+    const tab = tabOf(key);
+    const [next, ...rest] = ((tab && tab.members) || []).filter(isLive);
+    close(key);
+    if (!next) return;
+    open(next);
+    tabOf(next.key).members = rest;
+    syncMembers(wins.get(next.key));
+    if (tab.docked) toggleDocked(wins.get(next.key));
   }
 
   // Floating: a window is moved by its header and resized at any edge or corner.
@@ -1772,7 +2038,7 @@
   function show(session) {
     const win = wins.get(session.key);
     // its page is already in its window: nothing is loaded, so nothing can start
-    if (win && win.part.frame.dataset.url) {
+    if (win && win.frames.get(session.key).dataset.url) {
       open(session);
       return;
     }
@@ -1917,6 +2183,7 @@
   // read says nothing, and neither is a reason to take a tab away (see `look`).
   let restored = false;
   function restore() {
+    tabs.forEach(promote);
     let wanted = tabs.filter((tab) => tab.open).sort((a, b) => (a.z || 0) - (b.z || 0));
     // a narrow screen shows one window at a time: the one that was in front
     if (narrow() && wanted.length > 1) {
@@ -1978,6 +2245,7 @@
       wins.forEach((win) => {
         const part = win.part;
         if (!part.moreMenu.hidden && !part.moreMenu.contains(event.target) && !part.more.contains(event.target)) setMore(win, false);
+        if (!part.sessions.hidden && !part.sessions.contains(event.target) && !event.target.closest('.agent-dock__strip-list')) setSessions(win, false);
       });
     });
     document.addEventListener('pointerdown', (event) => {
@@ -1996,6 +2264,7 @@
       window.setTimeout(() => {
         const active = document.activeElement;
         wins.forEach((win) => {
+          if (active === win.part.frame) setSessions(win, false);
           if (active === win.part.frame && isOpen(win.key) && frontKey !== win.key) focus(win.key);
         });
       }, 0);

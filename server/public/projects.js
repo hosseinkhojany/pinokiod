@@ -202,21 +202,6 @@
     if (!await ask("Remove from list?", `${name} leaves this list. Its folder and files stay where they are.`, "Remove")) return
     call(`${api}/remove`, {}).then(() => { location.href = "/projects" }, (error) => showError(error.message))
   })
-  on("[data-workspace-new]", "submit", async (event) => {
-    event.preventDefault()
-    const button = $("button", event.target)
-    showError("")
-    button.disabled = true
-    button.textContent = "Creating…"
-    try {
-      const { workspace } = await call(`${api}/workspaces`, { branch: $("[name=branch]").value })
-      location.href = `${api}/workspaces/${workspace.id}`
-    } catch (error) {
-      showError(error.message)
-      button.disabled = false
-      button.textContent = "Create workspace"
-    }
-  })
   on("[data-workspace-delete]", "click", async (event) => {
     const button = event.currentTarget
     if (!await ask("Delete this workspace?", `This stops everything in it and deletes ${folder} with all files, also those that Git ignores, such as .env. The branch and its commits stay in the project.`, "Delete")) return
@@ -235,55 +220,18 @@
     }
   })
 
-  const run = $("[data-workspace-run]")
-  if (run) {
-    const [start, stop, show] = ["[type=submit]", "[data-workspace-stop]", "[data-workspace-show]"].map((selector) => $(selector, run))
-    const place = run.dataset.api
-    // Stop leaves the terminals in the folder of a project alone, and ends those in a workspace
-    const main = run.dataset.main === "true"
-    let { shell } = run.dataset
-    let running = run.dataset.running === "true"
-    let terminals = Number(run.dataset.terminals)
-    const draw = (workspace) => {
-      if (workspace) ({ running, terminals, shell } = workspace)
-      const badge = $("[data-workspace-status]")
-      badge.textContent = running ? "Running" : "Stopped"
-      badge.className = `task-badge task-badge-${running ? "accent" : "neutral"}`
-      $("[data-workspace-terminals]").textContent = terminals ? `${terminals} terminal${terminals === 1 ? "" : "s"} open` : ""
-      start.textContent = running ? "Restart" : "Start"
-      stop.classList.toggle("task-hidden", !running && (main || !terminals))
-      show.classList.toggle("task-hidden", !running)
-    }
-    const look = () => call(`${place}/status`).then(({ workspace }) => draw(workspace))
-    const showOutput = () => {
+  // The terminals of this folder and earlier sessions in it (shell-sessions.js). A pick opens in the
+  // docked window, or on a phone on its own page.
+  const sessions = $("[data-project-sessions]")
+  if (sessions && window.PinokioShellSessions) {
+    const pick = (item) => {
       const bar = window.PinokioAgentBar
-      if (!(bar && bar.openShell && bar.openShell({ href: shell, label: `${name}: ${$("[name=command]").value}` }, folder))) location.href = shell
+      if (!(bar && bar.openShell && bar.openShell(item, folder))) location.href = item.href
     }
-    // Restart and Stop end the terminals too, and an agent can be at work in one
-    const mayStop = () => main || !terminals || ask("Stop everything in this workspace?", `${terminals} open terminal${terminals === 1 ? " ends" : "s end"} too.`, "Stop")
-    const act = async (action) => {
-      showError("")
-      for (const button of [start, stop, show]) button.disabled = true
-      await action().catch((error) => showError(error.message))
-      await look().catch((error) => showError(error.message))
-      for (const button of [start, stop, show]) button.disabled = false
-    }
-    run.addEventListener("submit", async (event) => {
-      event.preventDefault()
-      const again = running
-      if (again && !await mayStop()) return
-      act(async () => {
-        if (again) await call(`${place}/stop`, {})
-        const { workspace } = await call(`${place}/start`, { command: $("[name=command]").value })
-        draw(workspace)
-        if (running) showOutput()
-      })
-    })
-    stop.addEventListener("click", async () => { if (await mayStop()) act(() => call(`${place}/stop`, {})) })
-    show.addEventListener("click", showOutput)
-    // the command can end by itself, and terminals come and go
-    setInterval(() => { if (!document.hidden && !start.disabled) look().catch(() => {}) }, 3000)
-    draw()
+    const list = window.PinokioShellSessions.list(sessions, { folder, first: 5, pick })
+    list.read()
+    // a terminal was opened or has ended
+    window.addEventListener("pinokio:sessions-changed", () => list.readRunning())
   }
 
   const tools = $("[data-project-tools]")
