@@ -1,27 +1,35 @@
-// Telegram: one bot that talks with the owner's chat, and with nobody else.
+// Telegram: one bot that talks with the owner, with invited persons of the People list, and with nobody else.
 //
-// It knows nothing about sessions. A feature adds what it needs (telegram_sessions.js):
-//   command(name, description, fn)   fn(words, message) for "/name words"
-//   button(prefix, fn)               fn(rest, press) for a button with callback data "prefix:rest";
-//                                    what it gives back is shown to the owner for a moment
-//   reply(kind, fn)                  fn(target, text, message, files) for a reply to a message that was sent
+// It knows nothing about sessions. A feature adds what it needs (telegram_sessions.js). A user is
+// { chat, person }: person is null for the owner, else one of people.js. What that person may do is
+// for the feature to check:
+//   command(name, description, fn)   fn(words, user) for "/name words"
+//   button(prefix, fn)               fn(rest, user, press) for a button with callback data "prefix:rest";
+//                                    what it gives back is shown to the user for a moment
+//   reply(kind, fn)                  fn(target, text, user, files) for a reply to a message that was sent
 //                                    with { target: { kind, ... } }; files: [{ name, data }], the pictures
 //                                    and documents that came with it. Without a caption the text is empty
-//   numbered(fn)                     fn(number) gives the target of "<number>: text", which then goes
+//   numbered(fn)                     fn(number, user) gives the target of "<number>: text", which then goes
 //                                    to its reply handler as a reply would
-//   send(html, options), edit(id, html, options)
+//   users()                          who can be written to
+//   send(html, options), edit(id, html, options)   to the owner, or to options.chat
 //
-// In ~/.pinokio/config.json, key "telegram": { token, bot, bot_id, chat_id, chat_name }. That file is
+// In ~/.pinokio/config.json, key "telegram": { token, bot, bot_id, chat_id, chat_name, people }. That file is
 // outside the Pinokio home, which the server hands out over HTTP. The token never goes to a page or a log.
 //
 // Pairing: the Settings page shows a code. "/start <code>" in a private chat makes that chat the owner's.
-// The code is in memory, used once, and good for 10 minutes. Every other chat is not answered.
+// The code is in memory, used once, and good for 10 minutes.
+// A person is invited there with a code of their own, used once and good for 24 hours. people holds
+// { token, code, until }, and { token, chat_id, chat_name } once it was used. The token is the one the
+// person's browsers hold: a new code on the People page, or Remove, ends the Telegram of that person too.
+// Every other chat is not answered.
 const crypto = require("crypto")
 const escape = require("escape-html")
 const { fail } = require("./projects")
 
 const API = "https://api.telegram.org"
 const CODE_LIFE = 10 * 60_000
+const INVITE_LIFE = 24 * 60 * 60_000
 const KEPT = 1000 // messages whose replies are remembered
 const ALBUM = 1500 // the messages of an album come within this time
 const TOKEN = /^\d{5,}:[\w-]{30,}$/
@@ -35,8 +43,9 @@ const fileOf = ({ document, photo }) => document || (photo && photo.reduce((best
 const nameOf = (chat) => [chat.first_name, chat.last_name].filter(Boolean).join(" ") || (chat.username ? `@${chat.username}` : "you")
 
 class Telegram {
-  constructor({ kernel, fetch = (...args) => globalThis.fetch(...args), wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  constructor({ kernel, people, fetch = (...args) => globalThis.fetch(...args), wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
     this.kernel = kernel
+    this.people = people
     this.fetch = fetch
     this.wait = wait
     this.commands = new Map()
@@ -64,7 +73,36 @@ class Telegram {
   state() {
     const { token, bot, chat_id: chat, chat_name: name } = this.config()
     const code = this.code && Date.now() < this.code.until ? this.code.value : ""
-    return { connected: Boolean(token), bot: bot || "", paired: Boolean(chat), chat: name || "", code, error: token ? this.error : "" }
+    const people = this.people.list().map((person) => {
+      const { chat_id: id, chat_name: place = "", code: invite, until } = this.invited().find((item) => item.token === person.token) || {}
+      return { id: person.id, name: person.name, role: person.role, paired: Boolean(id), chat: place, invited: Boolean(invite), code: Date.now() < until ? invite : "" }
+    })
+    return { connected: Boolean(token), bot: bot || "", paired: Boolean(chat), chat: name || "", code, people, error: token ? this.error : "" }
+  }
+  // Those of the People list who were invited or have paired a chat. Read anew each time, so whoever is
+  // removed there or gets a new code is gone here at once
+  invited() {
+    const known = new Set(this.people.list().map((person) => person.token))
+    return (this.config().people || []).filter((item) => known.has(item.token))
+  }
+  users() {
+    const { chat_id: owner } = this.config()
+    if (!owner) return []
+    const people = this.people.list()
+    return [{ chat: owner, person: null }, ...this.invited().filter((item) => item.chat_id && item.chat_id !== owner)
+      .map((item) => ({ chat: item.chat_id, person: people.find((person) => person.token === item.token) }))]
+  }
+  user(chat) { return this.users().find((user) => user.chat === chat) }
+  // A code for a person; a chat that this person had before is not heard any more
+  invite(id) {
+    if (!this.ready()) throw fail(409, "Connect your own Telegram first.")
+    const { token } = this.people.get(id)
+    this.keep(token, { code: crypto.randomBytes(16).toString("hex"), until: Date.now() + INVITE_LIFE })
+  }
+  remove(id) { this.keep(this.people.get(id).token) }
+  keep(token, values) {
+    const others = this.invited().filter((item) => item.token !== token && !(values && values.chat_id && item.chat_id === values.chat_id))
+    this.kernel.store.set("telegram", { ...this.config(), people: values ? [...others, { token, ...values }] : others })
   }
   async connect(token) {
     const clean = String(token || "").trim()
@@ -72,7 +110,7 @@ class Telegram {
     const me = await this.api("getMe", {}, clean)
     const old = this.config()
     // the same bot keeps its chat; another bot is paired anew
-    const chat = old.bot_id === me.id ? { chat_id: old.chat_id, chat_name: old.chat_name } : {}
+    const chat = old.bot_id === me.id ? { chat_id: old.chat_id, chat_name: old.chat_name, people: old.people } : {}
     this.kernel.store.set("telegram", { token: clean, bot: me.username, bot_id: me.id, ...chat })
     this.offset = 0
     this.error = ""
@@ -125,6 +163,7 @@ class Telegram {
     }
   }
   // One after the other: Telegram allows about one message a second in a chat
+  // shortcut: one queue for all chats, so a chat that has to wait holds up the others; one for each chat if that happens
   queued(fn) {
     const run = this.queue.then(fn)
     this.queue = run.catch(() => {})
@@ -143,18 +182,18 @@ class Telegram {
         ...(buttons ? { reply_markup: this.keys(buttons) } : {}),
         ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
       })
-      if (target) this.remember(sent.message_id, target)
+      if (target) this.remember(chat, sent.message_id, target)
       return sent.message_id
     })
   }
-  edit(id, html, { buttons } = {}) {
-    const chat = this.config().chat_id
+  edit(id, html, { buttons, chat = this.config().chat_id } = {}) {
     if (!chat || !id) return Promise.resolve()
     return this.queued(() => this.api("editMessageText", { chat_id: chat, message_id: id, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: this.keys(buttons) }))
       .catch((error) => { if (!/not modified/.test(error.message)) throw error })
   }
-  remember(id, target) {
-    this.targets.set(id, target)
+  // each private chat counts its own messages
+  remember(chat, id, target) {
+    this.targets.set(`${chat}:${id}`, target)
     if (this.targets.size > KEPT) this.targets.delete(this.targets.keys().next().value)
   }
 
@@ -189,26 +228,26 @@ class Telegram {
     const message = update.message || (press && press.message)
     const chat = message && message.chat
     if (!chat) return
-    const owner = this.config().chat_id
+    const user = this.user(chat.id)
     const text = !press && typeof message.text === "string" ? message.text.trim() : ""
     const [word = "", ...words] = text.split(/\s+/)
     const command = word.startsWith("/") ? word.slice(1).split("@")[0].toLowerCase() : ""
-    if (command === "start" && words[0] && chat.id !== owner) return this.pairWith(chat, words[0])
-    if (chat.id !== owner) return // the owner's chat only
+    if (command === "start" && words[0] && !(user && !user.person)) return this.pairWith(chat, words[0])
+    if (!user) return // a stranger
 
     if (press) {
       const [prefix, ...rest] = String(press.data || "").split(":")
       const fn = this.buttons.get(prefix)
       let said = ""
-      try { said = fn ? await fn(rest.join(":"), press) : "This button does nothing any more." } catch (error) { said = error.message }
+      try { said = fn ? await fn(rest.join(":"), user, press) : "This button does nothing any more." } catch (error) { said = error.message }
       return this.api("answerCallbackQuery", { callback_query_id: press.id, text: said ? String(said).slice(0, 200) : undefined }).catch(() => {})
     }
-    if (command && this.commands.has(command)) return this.commands.get(command).fn(words.join(" "), message)
-    if (!fileOf(message)) return this.hear(message, text)
-    return message.media_group_id ? this.gather(message) : this.hearFiles([message])
+    if (command && this.commands.has(command)) return this.commands.get(command).fn(words.join(" "), user)
+    if (!fileOf(message)) return this.hear(user, message, text)
+    return message.media_group_id ? this.gather(user, message) : this.hearFiles(user, [message])
   }
   // An album comes as one message for each file, with the caption on one of them
-  gather(message) {
+  gather(user, message) {
     const id = message.media_group_id
     const album = this.albums.get(id)
     if (album) return album.push(message)
@@ -217,42 +256,53 @@ class Telegram {
     // not waited for: the rest of the album comes through handle() too
     this.wait(ALBUM).then(() => {
       this.albums.delete(id)
-      return this.hearFiles(messages)
+      return this.hearFiles(user, messages)
     }).catch((error) => console.log("[telegram]", error.message))
   }
-  hearFiles(messages) {
+  hearFiles(user, messages) {
     const caption = messages.map((message) => message.caption).find(Boolean) || ""
-    return this.hear(messages.find((message) => message.reply_to_message) || messages[0], caption.trim(), messages.map(fileOf))
+    return this.hear(user, messages.find((message) => message.reply_to_message) || messages[0], caption.trim(), messages.map(fileOf))
   }
-  hear(message, text, files = []) {
+  hear(user, message, text, files = []) {
+    const { chat } = user
     const original = message.reply_to_message
-    if (original && (text || files.length)) return this.deliver(this.targets.get(original.message_id), text, message, files)
+    if (original && (text || files.length)) return this.deliver(user, this.targets.get(`${chat}:${original.message_id}`), text, message, files)
     const numbered = this.number && text.match(/^\[?(\d{1,6})\]?\s*:\s*([\s\S]*)$/)
     if (numbered && (numbered[2] || files.length)) {
-      const target = this.number(Number(numbered[1]))
-      if (!target) return this.send(`There is no session ${numbered[1]}. /sessions shows what runs.`, { replyTo: message.message_id })
-      return this.deliver(target, numbered[2], message, files)
+      const target = this.number(Number(numbered[1]), user)
+      if (!target) return this.send(`There is no session ${numbered[1]}. /sessions shows what runs.`, { chat, replyTo: message.message_id })
+      return this.deliver(user, target, numbered[2], message, files)
     }
-    if (files.length) return this.send("Which session is this for? Send it as a reply to a message of the session, or with its number as the caption: <code>1: text</code>. /sessions shows what runs.", { replyTo: message.message_id })
-    return this.send(this.help())
+    if (files.length) return this.send("Which session is this for? Send it as a reply to a message of the session, or with its number as the caption: <code>1: text</code>. /sessions shows what runs.", { chat, replyTo: message.message_id })
+    return this.send(this.help(), { chat })
   }
-  async deliver(target, text, message, files) {
+  async deliver(user, target, text, message, files) {
+    const { chat } = user
     const fn = target && this.replies.get(target.kind)
-    if (!fn) return this.send("That message belongs to nothing that is still open in Pinokio.", { replyTo: message.message_id })
+    if (!fn) return this.send("That message belongs to nothing that is still open in Pinokio.", { chat, replyTo: message.message_id })
     try {
       const got = []
       for (const file of files) got.push(await this.download(file))
-      await fn(target, text, message, got)
+      await fn(target, text, user, got)
     } catch (error) {
-      return this.send(`Not sent: ${escape(error.message)}`, { replyTo: message.message_id })
+      return this.send(`Not sent: ${escape(error.message)}`, { chat, replyTo: message.message_id })
     }
-    // a 👍 on the owner's message says it went in
-    this.api("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: [{ type: "emoji", emoji: "👍" }] }).catch(() => {})
+    // a 👍 on the message says it went in
+    this.api("setMessageReaction", { chat_id: chat, message_id: message.message_id, reaction: [{ type: "emoji", emoji: "👍" }] }).catch(() => {})
   }
   pairWith(chat, code) {
+    const here = chat.type === "private"
+    const invite = here && this.invited().find((item) => item.code && Date.now() < item.until && same(code, item.code))
+    if (invite) {
+      const { name } = this.people.list().find((person) => person.token === invite.token)
+      this.keep(invite.token, { chat_id: chat.id, chat_name: nameOf(chat) })
+      this.people.audit(name, `connected the Telegram of ${nameOf(chat)}`)
+      return this.send(`Hello ${escape(name)}, Pinokio is connected. It tells you here about the sessions you start, write to or watch.\n\n${this.help()}`, { chat: chat.id })
+    }
     const open = this.code && Date.now() < this.code.until
-    if (chat.type !== "private" || !open || !same(code, this.code.value)) {
-      return this.send("This code is not valid. Make a new one in Settings of Pinokio.", { chat: chat.id })
+    if (!here || !open || !same(code, this.code.value)) {
+      // the link of an invitation that was used can be pressed again
+      return this.send(this.user(chat.id) ? this.help() : "This code is not valid. Ask for a new one: it is made in Settings of Pinokio.", { chat: chat.id })
     }
     this.code = null
     this.kernel.store.set("telegram", { ...this.config(), chat_id: chat.id, chat_name: nameOf(chat) })

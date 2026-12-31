@@ -7,6 +7,7 @@ const path = require('node:path')
 const test = require('node:test')
 const { JSDOM } = require('jsdom')
 const Store = require('../kernel/store')
+const People = require('../server/lib/people')
 const Telegram = require('../server/lib/telegram')
 const telegramSessions = require('../server/lib/telegram_sessions')
 
@@ -40,13 +41,15 @@ function setup(t, { paired = true, answers } = {}) {
   const store = Object.assign(Object.create(Store.prototype), { root })
   if (paired) store.set('telegram', { token: TOKEN, bot: 'pinokio_bot', bot_id: 1, chat_id: OWNER, chat_name: 'Ada' })
   const telegram = fakeTelegram(answers)
-  const kernel = { store }
-  const bot = new Telegram({ kernel, fetch: telegram.fetch, wait: async () => {} })
+  const kernel = { store, path: (...parts) => path.join(root, ...parts) }
+  let codes = 0
+  const people = new People({ kernel, newCode: () => ({ code: `CODE${(codes += 1)}`, token: `token${codes}` }) })
+  const bot = new Telegram({ kernel, people, fetch: telegram.fetch, wait: async () => {} })
   t.after(() => bot.stop())
-  return { store, kernel, bot, ...telegram }
+  return { store, kernel, people, bot, ...telegram }
 }
 const says = (chat, text, more) => ({ update_id: 1, message: { message_id: 50, chat: { id: chat, type: 'private', first_name: 'Ada' }, text, ...more } })
-const presses = (data) => ({ update_id: 2, callback_query: { id: 'press', data, message: { message_id: 7, chat: { id: OWNER, type: 'private' } } } })
+const presses = (data, chat = OWNER) => ({ update_id: 2, callback_query: { id: 'press', data, message: { message_id: 7, chat: { id: chat, type: 'private' } } } })
 
 // ---- the bot ----------------------------------------------------------------------------------------
 test('a token is checked with Telegram, never shown, and the chat is paired by the code once', async (t) => {
@@ -343,6 +346,175 @@ test('a file for no session, from another chat, or that fails goes nowhere', asy
   assert.deepEqual([prompts, emitted], [[], []])
 })
 
+// ---- several persons --------------------------------------------------------------------------------
+const SHOP = '11111111-1111-4111-8111-111111111111'
+const BANK = '22222222-2222-4222-8222-222222222222'
+const [ADA, BEN, EVE] = [21, 22, 23] // their chats
+const terminalOf = (project, session) => `shell/workspace-${project}-terminal?session=${session}`
+
+test('a person is invited with a code that works once, and a new code or Remove on the People page ends it', async (t) => {
+  const { bot, people, store, sent } = setup(t)
+  const ada = people.add({ name: 'Ada', role: 'developer' })
+  const ben = people.add({ name: 'Ben', role: 'viewer' })
+  const stateOf = (person) => bot.state().people.find((item) => item.id === person.id)
+  bot.invite(ada.id)
+  const { code } = stateOf(ada)
+  assert.match(code, /^[0-9a-f]{32}$/)
+  assert.equal(JSON.stringify(bot.state()).includes(ada.token), false)
+  await bot.handle(says(ADA, `/start ${code}`, { chat: { id: ADA, type: 'group' } }))
+  assert.equal(stateOf(ada).paired, false)
+  await bot.handle(says(OWNER, `/start ${code}`)) // the owner tries the link: stays the owner, and the code stays
+  await bot.handle(says(ADA, `/start ${code}`))
+  assert.match(sent().at(-1).body.text, /^Hello Ada, Pinokio is connected/)
+  assert.deepEqual([stateOf(ada).paired, stateOf(ada).code, bot.user(ADA).person.id, bot.user(OWNER).person], [true, '', ada.id, null])
+  await bot.handle(says(ADA, `/start ${code}`)) // pressed again
+  assert.match(sent().at(-1).body.text, /^\nEach session has a number/)
+  await bot.handle(says(EVE, `/start ${code}`)) // passed on
+  assert.match(sent().at(-1).body.text, /not valid/)
+
+  bot.invite(ben.id)
+  const late = stateOf(ben).code
+  store.set('telegram', { ...store.get('telegram'), people: store.get('telegram').people.map((item) => (item.code ? { ...item, until: Date.now() - 1 } : item)) })
+  assert.deepEqual([stateOf(ben).invited, stateOf(ben).code], [true, ''])
+  await bot.handle(says(BEN, `/start ${late}`))
+  assert.equal(bot.user(BEN), undefined)
+
+  const messages = sent().length
+  people.renew(ada.id)
+  await bot.handle(says(ADA, 'hello?'))
+  assert.deepEqual([bot.user(ADA), stateOf(ada).paired, sent().length], [undefined, false, messages])
+  bot.invite(ada.id)
+  await bot.handle(says(ADA, `/start ${stateOf(ada).code}`))
+  assert.equal(bot.user(ADA).person.name, 'Ada')
+  people.remove(ada.id)
+  assert.equal(bot.user(ADA), undefined)
+  assert.throws(() => bot.invite(ada.id), (error) => error.status === 404)
+  assert.equal(bot.user(OWNER).person, null)
+})
+
+// The owner, Ada (developer of shop), Ben (viewer of shop) and Eve (admin); a terminal in shop, one in bank,
+// the command of shop, and the AI Agent session of sessions()
+function several(t) {
+  const all = sessions(t)
+  const { people, kernel, store, shell } = all
+  store.set('projects', [{ id: SHOP, name: 'shop', path: store.root, command: 'npm start' }, { id: BANK, name: 'bank', path: 'C:/bank' }])
+  const add = (name, role, chat) => {
+    const person = people.add({ name, role, projects: [SHOP] })
+    all.bot.keep(person.token, { chat_id: chat, chat_name: name })
+    return person
+  }
+  const persons = { ada: add('Ada', 'developer', ADA), ben: add('Ben', 'viewer', BEN), eve: add('Eve', 'admin', EVE) }
+  const make = (id, source) => Object.assign(Object.create(shell), { id, source_message: source, lastUserInputAt: 0, monitor: 'start', done: false, shell: 'bash' })
+  const shells = [make(terminalOf(SHOP, 'aaaaaaaa'), 'shop-terminal'), make(terminalOf(BANK, 'bbbbbbbb'), 'bank-terminal'), make(`shell/workspace-${SHOP}?session=${SHOP}`, 'npm start')]
+  kernel.shell.shells = shells
+  kernel.homedir = store.root
+  const list = async (chat) => {
+    await all.bot.handle(says(chat, '/sessions'))
+    const { chat_id: to, reply_markup: keys } = all.sent().at(-1).body
+    assert.equal(to, chat)
+    return keys ? keys.inline_keyboard.map(([button]) => button.text.replace(/^👁 /, '').split(' · ')[0]) : []
+  }
+  return { ...all, ...persons, shells, list, to: (chat) => all.sent().filter((call) => call.body.chat_id === chat).map((call) => call.body) }
+}
+
+test('each person sees and uses what their role allows, whatever they send', async (t) => {
+  const { bot, calls, sent, list, emitted, prompts, answers, created, starts, people, ada, tell } = several(t)
+  assert.deepEqual(await list(OWNER), ['[1] shop-terminal', '[2] bank-terminal', '[3] npm start', '[4] Fix the login (ready)'])
+  assert.deepEqual(await list(EVE), ['[1] shop-terminal', '[2] bank-terminal', '[3] npm start', '[4] Fix the login (ready)'])
+  assert.deepEqual(await list(ADA), ['[1] shop-terminal', '[3] npm start'])
+  assert.deepEqual(await list(BEN), ['[3] npm start'])
+
+  tell({ type: 'ask', id: 'q1', kind: 'execute', title: 'rm -rf x' })
+  const said = async (update) => {
+    await bot.handle(update)
+    return calls.filter((call) => ['sendMessage', 'answerCallbackQuery'].includes(call.method)).at(-1).body.text
+  }
+  for (const chat of [ADA, BEN]) {
+    assert.match(await said(says(chat, '2: rm -rf /')), /^There is no session 2\./)
+    assert.match(await said(says(chat, '4: do it')), /^There is no session 4\./)
+    for (const data of ['w:t:2', 'tk:2:enter', 'w:a:s1', 'aa:q1:1']) assert.match(await said(presses(data, chat)), /no access/)
+    assert.match(await said(presses(`n:p:${BANK}`, chat)), /not in Pinokio/)
+    assert.match(await said(presses(`n:s:claude:${BANK}`, chat)), /not in Pinokio/)
+    assert.match(await said(presses(`n:s:agent:${SHOP}`, chat)), /not offered|not in Pinokio/)
+  }
+  assert.match(await said(says(BEN, '3: stop')), /You can only look at this session/)
+  assert.match(await said(presses('tk:3:enter', BEN)), /only look/)
+  assert.match(await said(presses(`n:s:claude:${SHOP}`, BEN)), /not in Pinokio/)
+  assert.match(await said(says(BEN, '/new')), /no project where you can start/)
+  assert.deepEqual([emitted, prompts, answers, created, starts], [[], [], [], [], []])
+
+  await bot.handle(presses('w:t:3', BEN))
+  assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard.flat().map((button) => button.text), ['Stop watching']) // no keys
+  await bot.handle(says(ADA, '1: ls'))
+  await bot.handle(says(EVE, '4: go on'))
+  await bot.handle(presses('aa:q1:1', EVE))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.deepEqual([emitted.map((item) => item.emit), prompts, answers], [['ls', '\r'], [['s1', 'go on']], [['s1', 'q1', true]]])
+  assert.deepEqual(people.recent().map((item) => item.who), ['Eve', 'Eve'])
+
+  // rights are asked each time: also for a session that was used before
+  people.update(ada.id, { name: 'Ada', role: 'developer', projects: [BANK] })
+  assert.match(await said(says(ADA, '1: ls')), /^There is no session 1\./)
+  assert.deepEqual(await list(ADA), ['[2] bank-terminal'])
+})
+
+test('the owner is told about all sessions, the others about those they use or watch, each in their own chat', async (t) => {
+  const { bot, calls, shells, rows, look, tell, to, list, people, ada } = several(t)
+  const [shop, bank] = shells
+  await list(OWNER)
+  const before = Object.fromEntries([OWNER, ADA, BEN, EVE].map((chat) => [chat, to(chat).length]))
+  const news = (chat) => to(chat).slice(before[chat]).map((body) => body.text.split('\n')[0].replace(/<\/?b>/g, ''))
+  await look(1000)
+  await bot.handle(says(ADA, '1: npm test'))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const start = Date.now()
+  for (const item of [shop, bank]) Object.assign(item, { lastUserInputAt: start, monitor: 'work' })
+  await look(start + 3000)
+  await look(start + 7000)
+  assert.deepEqual(news(ADA), ['⏸ [1] shop-terminal · ' + path.basename(shop.path) + ' waits.'])
+  assert.deepEqual([news(OWNER).length, news(BEN), news(EVE)], [2, [], []])
+
+  // the same message number in two chats: each reply goes to the session of its own chat
+  bot.remember(OWNER, 900, { kind: 'terminal', id: bank.id })
+  bot.remember(ADA, 900, { kind: 'terminal', id: shop.id })
+  const { emit } = bot.kernel.shell
+  const typed = []
+  bot.kernel.shell.emit = (params) => { if (params.paste) typed.push([params.id, params.emit]); return emit(params) }
+  await bot.handle(says(OWNER, 'one', { reply_to_message: { message_id: 900 } }))
+  await bot.handle(says(ADA, 'two', { reply_to_message: { message_id: 900 } }))
+  assert.deepEqual(typed, [[bank.id, 'one'], [shop.id, 'two']])
+
+  // two watch at the same time; one stops, the other goes on
+  await bot.handle(presses('w:t:1', ADA))
+  await bot.handle(presses('w:t:2', EVE))
+  const edits = () => calls.filter((call) => call.method === 'editMessageText').map((call) => [call.body.chat_id, call.body.text.split('\n')[0].slice(0, 2)])
+  rows[1] = 'more'
+  await look(Date.now() + 5000)
+  assert.deepEqual(edits(), [[ADA, '👁'], [EVE, '👁']])
+  await bot.handle(says(EVE, '/unwatch'))
+  rows[1] = 'even more'
+  await look(Date.now() + 10_000)
+  assert.deepEqual(edits().slice(2), [[EVE, '⏹ '], [ADA, '👁']])
+  people.remove(ada.id) // sees nothing new from then on
+  rows[1] = 'secret'
+  await look(Date.now() + 15_000)
+  await look(Date.now() + 20_000)
+  const last = calls.filter((call) => call.method === 'editMessageText').slice(4)
+  assert.deepEqual(last.map((call) => [call.body.chat_id, call.body.text.includes('secret')]), [[ADA, false]])
+
+  // the AI Agent: the owner and the admin who used it
+  await settle()
+  const counts = [OWNER, BEN, EVE].map((chat) => to(chat).length)
+  await bot.handle(says(EVE, '4: go on'))
+  tell({ type: 'status', status: 'working' })
+  tell({ type: 'ask', id: 'q2', kind: 'execute', title: 'npm test' })
+  await settle()
+  assert.deepEqual([OWNER, BEN, EVE].map((chat, index) => to(chat).length - counts[index]), [1, 0, 1])
+  tell({ type: 'ask', id: 'q2', kind: 'execute', title: 'npm test', outcome: 'allowed' })
+  await settle()
+  assert.deepEqual(edits().slice(-2), [[OWNER, '✅ '], [EVE, '✅ ']])
+})
+
 // ---- the page ---------------------------------------------------------------------------------------
 test('the Settings section shows each state, and keeps the token when Connect fails', async (t) => {
   const page = fs.readFileSync(path.resolve(__dirname, '../server/views/settings.ejs'), 'utf8')
@@ -350,7 +522,7 @@ test('the Settings section shows each state, and keeps the token when Connect fa
   const dom = new JSDOM(section, { url: 'http://localhost:42000/settings', runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const { window } = dom
-  const answers = [{ ok: true, connected: false, paired: false }]
+  const answers = [{ ok: true, connected: false, paired: false, people: [] }]
   let later
   window.fetch = (url, init) => {
     const next = answers.shift()
@@ -372,9 +544,26 @@ test('the Settings section shows each state, and keeps the token when Connect fa
   assert.deepEqual([button.disabled, $('error').textContent, $('connect').elements.token.value], [false, 'This is not a bot token.', 'wrong'])
 
   button.click()
-  later({ ok: true, connected: true, paired: false, bot: 'pinokio_bot', code: 'abcd1234' })
+  later({ ok: true, connected: true, paired: false, bot: 'pinokio_bot', code: 'abcd1234', people: [] })
   await settle()
   assert.deepEqual([$('connect').hidden, $('pair').hidden, $('error').hidden], [true, false, true])
   assert.match($('steps').textContent, /Open @pinokio_bot in Telegram and press Start, or send it: \/start abcd1234/)
   assert.equal($('open').href, 'https://t.me/pinokio_bot?start=abcd1234')
+
+  // the others: one connected, one with a link, one whose link ran out, one to add
+  const person = (name, more) => ({ id: `id-${name}`, name, role: 'developer', paired: false, chat: '', invited: false, code: '', ...more })
+  const people = [person('Ada', { paired: true, chat: 'Ada L' }), person('Ben', { invited: true, code: 'c0de' }), person('Eve', { invited: true }), person('<b>Joe</b>')]
+  $('retry').querySelector('button').click()
+  later({ ok: true, connected: true, paired: true, bot: 'pinokio_bot', people })
+  await settle()
+  const items = [...$('people').children]
+  assert.deepEqual(items.map((item) => [...item.querySelectorAll('button')].map((made) => made.textContent)), [['Remove'], ['Copy link', 'New link', 'Remove'], ['New link', 'Remove']])
+  assert.equal(items[1].querySelector('input').value, 'https://t.me/pinokio_bot?start=c0de')
+  assert.deepEqual([$('add').hidden, $('nobody').hidden, $('unknown').hidden, $('add').elements.id.options[0].text], [false, true, true, '<b>Joe</b>'])
+  const adding = $('add').querySelector('button')
+  adding.click()
+  assert.equal(adding.disabled, true)
+  later({ ok: false, error: 'This person is not on the list.' })
+  await settle()
+  assert.deepEqual([adding.disabled, $('error').textContent], [false, 'This person is not on the list.'])
 })

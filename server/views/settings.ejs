@@ -692,8 +692,35 @@ body.settings-page .debug-path-form {
 }
 
 body.settings-page .debug-path-form input[type=text],
-body.settings-page .telegram-connect input {
+body.settings-page .telegram-connect input,
+body.settings-page .item .telegram-connect select {
   flex: 1 1 280px;
+  width: auto;
+}
+
+body.settings-page .telegram-people-title {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+body.settings-page [data-telegram-paired] .d a {
+  color: var(--task-text);
+}
+
+body.settings-page [data-telegram-people] {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--task-border);
+}
+
+body.settings-page [data-telegram-people] .task-list-title {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+body.settings-page [data-telegram-people] .telegram-connect {
+  margin-top: 8px;
 }
 
 body.settings-page [data-telegram] [hidden] {
@@ -1167,6 +1194,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 <button type='button' class='btn' data-telegram-action='test'>Send test message</button>
                 <button type='button' class='red btn' data-telegram-action='forget'>Disconnect</button>
               </div>
+              <h3 class='telegram-people-title'>Other people</h3>
+              <div class='d'>Others can use this bot from their own Telegram, with the rights of their role on the <a href='/people'>People</a> page. Admins can do all that you can. Developers use the terminals of their projects. Viewers only watch. Each is told about the sessions they start, write to or watch; you are told about all.</div>
+              <div class='task-list' data-telegram-people hidden></div>
+              <div class='d' data-telegram-nobody hidden>Nobody else is connected yet.</div>
+              <form class='settings-inline-actions telegram-connect' data-telegram-add hidden>
+                <select name='id' aria-label='Person'></select>
+                <button type='submit' class='btn'>Add person</button>
+              </form>
+              <div class='d' data-telegram-unknown hidden>To add somebody, put them on the People page first.</div>
             </div>
             <div class='d' data-telegram-said hidden></div>
             <div class='d telegram-error' data-telegram-problem hidden></div>

@@ -12737,10 +12737,10 @@ class Server {
     }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,
+      people: this.access.people,
       agents,
       terminals: { providers: () => getTerminalStarterProviders().map(({ key, label }) => ({ key, label })), start: startTerminal },
-      audit: (req, what) => this.access.audit(req, what),
-      log: (what) => this.access.people.audit('Telegram', what)
+      audit: (req, what) => this.access.audit(req, what)
     })
     registerPeopleRoutes(this.app, {
       kernel: this.kernel,

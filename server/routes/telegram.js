@@ -1,13 +1,16 @@
 // Telegram (server/lib/telegram.js, telegram_sessions.js): the section of the Settings page that connects a bot.
 //
-//   GET  /telegram/state              { ok, connected, bot, paired, chat, code, error }
+//   GET  /telegram/state              { ok, connected, bot, paired, chat, code, people, error }
 //   POST /telegram/connect  { token } checked with Telegram and saved; then a code to pair the chat
 //   POST /telegram/pair               a new code
 //   POST /telegram/test               a message to the paired chat
-//   POST /telegram/forget             the token and the chat are deleted
+//   POST /telegram/invite   { id }    a code for a person of the People list, for a chat of their own
+//   POST /telegram/remove   { id }    that code or chat is not heard any more
+//   POST /telegram/forget             the token and all chats are deleted
 //
-// Whoever pairs a chat can answer the AI Agent and type into terminals from there. Developers and
-// viewers can't get here: People.may() (server/lib/people.js) does not name these.
+// Whoever pairs the owner's chat can answer the AI Agent and type into terminals from there. The others can
+// do there what their role allows (telegram_sessions.js). Developers and viewers can't get here:
+// People.may() (server/lib/people.js) does not name these.
 const express = require("express")
 const Agents = require("../lib/agents")
 const Telegram = require("../lib/telegram")
@@ -15,7 +18,7 @@ const telegramSessions = require("../lib/telegram_sessions")
 const { ownPagesOnly } = require("../lib/access")
 const { fail } = require("../lib/projects")
 
-module.exports = function registerTelegramRoutes(app, { kernel, agents = new Agents({ kernel }), terminals, audit = () => {}, log = () => {}, bot = new Telegram({ kernel }) }) {
+module.exports = function registerTelegramRoutes(app, { kernel, people, agents = new Agents({ kernel }), terminals, audit = () => {}, bot = new Telegram({ kernel, people }) }) {
   const router = express.Router()
   const json = (fn) => async (req, res) => {
     try {
@@ -41,6 +44,17 @@ module.exports = function registerTelegramRoutes(app, { kernel, agents = new Age
     await bot.send("✅ Pinokio can send you messages here.")
     return bot.state()
   }))
+  const idOf = (req) => (req.body && typeof req.body.id === "string" ? req.body.id : "")
+  router.post("/invite", json((req) => {
+    bot.invite(idOf(req))
+    audit(req, `invited ${bot.people.get(idOf(req)).name} to Telegram`)
+    return bot.state()
+  }))
+  router.post("/remove", json((req) => {
+    bot.remove(idOf(req))
+    audit(req, `removed the Telegram of ${bot.people.get(idOf(req)).name}`)
+    return bot.state()
+  }))
   router.post("/forget", json((req) => {
     bot.forget()
     audit(req, "disconnected Pinokio from Telegram")
@@ -48,7 +62,7 @@ module.exports = function registerTelegramRoutes(app, { kernel, agents = new Age
   }))
   app.use("/telegram", router)
 
-  const features = telegramSessions(bot, { kernel, agents, terminals, audit: (what) => log(what) })
+  const features = telegramSessions(bot, { kernel, agents, terminals })
   bot.start()
   // what stops it, for when the server starts again in this process
   return () => {
