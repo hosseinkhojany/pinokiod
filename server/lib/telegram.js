@@ -4,8 +4,9 @@
 //   command(name, description, fn)   fn(words, message) for "/name words"
 //   button(prefix, fn)               fn(rest, press) for a button with callback data "prefix:rest";
 //                                    what it gives back is shown to the owner for a moment
-//   reply(kind, fn)                  fn(target, text, message) for a reply to a message that was sent
-//                                    with { target: { kind, ... } }
+//   reply(kind, fn)                  fn(target, text, message, files) for a reply to a message that was sent
+//                                    with { target: { kind, ... } }; files: [{ name, data }], the pictures
+//                                    and documents that came with it. Without a caption the text is empty
 //   numbered(fn)                     fn(number) gives the target of "<number>: text", which then goes
 //                                    to its reply handler as a reply would
 //   send(html, options), edit(id, html, options)
@@ -22,12 +23,15 @@ const { fail } = require("./projects")
 const API = "https://api.telegram.org"
 const CODE_LIFE = 10 * 60_000
 const KEPT = 1000 // messages whose replies are remembered
+const ALBUM = 1500 // the messages of an album come within this time
 const TOKEN = /^\d{5,}:[\w-]{30,}$/
 
 const same = (a, b) => {
   const [x, y] = [Buffer.from(String(a)), Buffer.from(String(b))]
   return x.length === y.length && crypto.timingSafeEqual(x, y)
 }
+// The document of a message, or its photo in the widest of the sizes Telegram made
+const fileOf = ({ document, photo }) => document || (photo && photo.reduce((best, size) => (size.width > best.width ? size : best)))
 const nameOf = (chat) => [chat.first_name, chat.last_name].filter(Boolean).join(" ") || (chat.username ? `@${chat.username}` : "you")
 
 class Telegram {
@@ -40,6 +44,7 @@ class Telegram {
     this.replies = new Map()
     // shortcut: in memory, so after a restart a reply to an older message finds nothing; keep it in a file if that matters
     this.targets = new Map()
+    this.albums = new Map() // media_group_id -> its messages so far
     this.queue = Promise.resolve()
     this.offset = 0
     this.code = null
@@ -106,6 +111,17 @@ class Telegram {
       }
       const unknown = [401, 404].includes(answer.error_code)
       throw Object.assign(fail(unknown ? 400 : 502, unknown ? "Telegram does not know this token. Copy it from BotFather again." : `Telegram: ${answer.description || "no answer"}`), { code: answer.error_code })
+    }
+  }
+  // Telegram gives a bot files of up to 20 MB; getFile says so for a larger one
+  async download({ file_id: id, file_name: name }) {
+    const { file_path: place } = await this.api("getFile", { file_id: id })
+    try {
+      const response = await this.fetch(`${API}/file/bot${this.config().token}/${place}`)
+      if (!response.ok) throw new Error(`status ${response.status}`)
+      return { name: name || place.split("/").pop(), data: Buffer.from(await response.arrayBuffer()) }
+    } catch (error) {
+      throw fail(502, "The file can't be fetched from Telegram. Send it again.") // the error could name the address, with the token
     }
   }
   // One after the other: Telegram allows about one message a second in a chat
@@ -188,21 +204,45 @@ class Telegram {
       return this.api("answerCallbackQuery", { callback_query_id: press.id, text: said ? String(said).slice(0, 200) : undefined }).catch(() => {})
     }
     if (command && this.commands.has(command)) return this.commands.get(command).fn(words.join(" "), message)
+    if (!fileOf(message)) return this.hear(message, text)
+    return message.media_group_id ? this.gather(message) : this.hearFiles([message])
+  }
+  // An album comes as one message for each file, with the caption on one of them
+  gather(message) {
+    const id = message.media_group_id
+    const album = this.albums.get(id)
+    if (album) return album.push(message)
+    const messages = [message]
+    this.albums.set(id, messages)
+    // not waited for: the rest of the album comes through handle() too
+    this.wait(ALBUM).then(() => {
+      this.albums.delete(id)
+      return this.hearFiles(messages)
+    }).catch((error) => console.log("[telegram]", error.message))
+  }
+  hearFiles(messages) {
+    const caption = messages.map((message) => message.caption).find(Boolean) || ""
+    return this.hear(messages.find((message) => message.reply_to_message) || messages[0], caption.trim(), messages.map(fileOf))
+  }
+  hear(message, text, files = []) {
     const original = message.reply_to_message
-    if (original && text) return this.deliver(this.targets.get(original.message_id), text, message)
-    const numbered = this.number && text.match(/^\[?(\d{1,6})\]?\s*:\s*(\S[\s\S]*)$/)
-    if (numbered) {
+    if (original && (text || files.length)) return this.deliver(this.targets.get(original.message_id), text, message, files)
+    const numbered = this.number && text.match(/^\[?(\d{1,6})\]?\s*:\s*([\s\S]*)$/)
+    if (numbered && (numbered[2] || files.length)) {
       const target = this.number(Number(numbered[1]))
       if (!target) return this.send(`There is no session ${numbered[1]}. /sessions shows what runs.`, { replyTo: message.message_id })
-      return this.deliver(target, numbered[2], message)
+      return this.deliver(target, numbered[2], message, files)
     }
+    if (files.length) return this.send("Which session is this for? Send it as a reply to a message of the session, or with its number as the caption: <code>1: text</code>. /sessions shows what runs.", { replyTo: message.message_id })
     return this.send(this.help())
   }
-  async deliver(target, text, message) {
+  async deliver(target, text, message, files) {
     const fn = target && this.replies.get(target.kind)
     if (!fn) return this.send("That message belongs to nothing that is still open in Pinokio.", { replyTo: message.message_id })
     try {
-      await fn(target, text, message)
+      const got = []
+      for (const file of files) got.push(await this.download(file))
+      await fn(target, text, message, got)
     } catch (error) {
       return this.send(`Not sent: ${escape(error.message)}`, { replyTo: message.message_id })
     }
@@ -220,7 +260,7 @@ class Telegram {
   }
   help() {
     const lines = [...this.commands].map(([name, { description }]) => `/${name} ${escape(description)}`)
-    return [...lines, "", "Each session has a number, as [1]. Write <code>1: text</code> to send text to session 1, or reply to a message of a session."].join("\n")
+    return [...lines, "", "Each session has a number, as [1]. Write <code>1: text</code> to send text to session 1, or reply to a message of a session. A picture or a file goes the same way, with the text as its caption."].join("\n")
   }
 }
 

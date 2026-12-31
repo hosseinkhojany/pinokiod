@@ -13,15 +13,22 @@ const telegramSessions = require('../server/lib/telegram_sessions')
 const TOKEN = '123456789:AAHfakefakefakefakefakefakefakefake'
 const OWNER = 5
 
-// A Telegram that answers every method; getUpdates never ends, so no loop runs
+// A Telegram that answers every method; getUpdates never ends, so no loop runs.
+// File "x" is kept at files/x; what is in it is "data of x", and "broken" can't be fetched
 function fakeTelegram(answers = {}) {
   const calls = []
   let next = 100
   const fetch = async (url, init) => {
+    if (url.startsWith('https://api.telegram.org/file/bot')) {
+      const name = url.split('/').pop()
+      calls.push({ url, method: 'file' })
+      if (name === 'broken') throw new Error(`no answer from ${url}`)
+      return { ok: true, arrayBuffer: async () => new TextEncoder().encode(`data of ${name}`).buffer }
+    }
     const method = url.split('/').pop()
     const body = JSON.parse(init.body)
     if (method === 'getUpdates') return new Promise(() => {})
-    const answer = answers[method] ? answers[method](body) : { ok: true, result: method === 'sendMessage' ? { message_id: (next += 1) } : true }
+    const answer = answers[method] ? answers[method](body) : { ok: true, result: method === 'sendMessage' ? { message_id: (next += 1) } : method === 'getFile' ? { file_path: `files/${body.file_id}` } : true }
     calls.push({ url, method, body, result: answer.result })
     return { json: async () => answer }
   }
@@ -110,7 +117,8 @@ function sessions(t) {
       return saved.at(-1)
     },
     answer: (session, question, allow) => answers.push([session.id, question, allow]),
-    prompt: async (session, text) => prompts.push([session.id, text]),
+    attach: async (session, name, data) => ({ id: `${session.id}-${name}`, name, data: String(data) }),
+    prompt: async (session, text, files) => prompts.push([session.id, text, ...files.map((file) => `${file.id}: ${file.data}`)]),
   }
   all.store.set('projects', [{ id: 'p1', name: 'shop', path: 'C:/shop' }])
   const rows = ['$ claude', 'Do you want to run npm test?', '1. Yes  2. No', '']
@@ -265,6 +273,74 @@ test('/new starts a coding agent in a terminal of a project and watches it, or a
   assert.match(sent().at(-1).body.text, /^There is no session 9\./)
   await bot.handle(says(OWNER, '12:30 lunch')) // no such session: not sent anywhere
   assert.equal(emitted.length, 2)
+})
+
+// ---- pictures and files -----------------------------------------------------------------------------
+const sends = (what, chat = OWNER) => {
+  const update = says(chat, undefined, what)
+  delete update.message.text
+  return update
+}
+const photo = (id) => [{ file_id: `${id}-small`, width: 90 }, { file_id: `${id}.jpg`, width: 1280 }, { file_id: `${id}-middle`, width: 320 }]
+
+test('a picture goes to the AI Agent by a reply or a number, in its widest size, and an album goes at once', async (t) => {
+  const { bot, sent, calls, prompts } = sessions(t)
+  await bot.handle(presses('w:a:s1'))
+  const reply = { reply_to_message: { message_id: sent().at(-1).result.message_id } }
+  await bot.handle(sends({ photo: photo('shot'), caption: ' make it blue ', ...reply }))
+  await bot.handle(sends({ photo: photo('shot'), ...reply }))
+  await bot.handle(sends({ document: { file_id: 'f1', file_name: 'notes.md' }, caption: '1:' }))
+  assert.deepEqual(prompts, [
+    ['s1', 'make it blue', 's1-shot.jpg: data of shot.jpg'],
+    ['s1', '', 's1-shot.jpg: data of shot.jpg'],
+    ['s1', '', 's1-notes.md: data of f1'],
+  ])
+  assert.equal(calls.filter((call) => call.method === 'setMessageReaction').length, 3)
+
+  bot.wait = () => new Promise((resolve) => setTimeout(resolve, 10))
+  await bot.handle(sends({ photo: photo('a'), media_group_id: 'g' }))
+  await bot.handle(sends({ photo: photo('b'), media_group_id: 'g', caption: '1: compare these' }))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.deepEqual(prompts.slice(3), [['s1', 'compare these', 's1-a.jpg: data of a.jpg', 's1-b.jpg: data of b.jpg']])
+  assert.equal(bot.albums.size, 0)
+})
+
+test('a file for a terminal is saved in its folder, out of git, and its path is typed after the text', async (t) => {
+  const { bot, kernel, shell, store, sent, emitted } = sessions(t)
+  kernel.homedir = shell.path = store.root
+  shell.shell = 'powershell.exe'
+  await bot.handle(says(OWNER, '/sessions')) // gives it its number
+  const notes = { document: { file_id: 'f1', file_name: "../it's.md" } }
+  await bot.handle(sends({ ...notes, caption: '1: summarize this' }))
+  await bot.handle(sends({ ...notes, caption: '1:' }))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const folder = path.join(store.root, '.pinokio-temp')
+  assert.deepEqual(fs.readdirSync(folder).sort(), [".gitignore", "..it's.md", "..it's_1.md"].sort())
+  assert.equal(fs.readFileSync(path.join(folder, "..it's.md"), 'utf8'), 'data of f1')
+  assert.equal(fs.readFileSync(path.join(folder, '.gitignore'), 'utf8'), '*\n')
+  assert.deepEqual(emitted.map((item) => [item.emit, Boolean(item.paste)]), [
+    ["summarize this '.pinokio-temp/..it''s.md'", true],
+    ["See the attached files. '.pinokio-temp/..it''s_1.md'", true],
+    ['\r', false], ['\r', false],
+  ])
+  assert.equal(sent().some((call) => /Not sent/.test(call.body.text)), false)
+})
+
+test('a file for no session, from another chat, or that fails goes nowhere', async (t) => {
+  const { bot, sent, calls, prompts, emitted } = sessions(t)
+  await bot.handle(presses('w:a:s1'))
+  await bot.handle(sends({ photo: photo('shot'), caption: '1: look' }, 9))
+  await bot.handle(sends({ photo: photo('shot'), caption: 'look' })) // also when a session is watched
+  assert.match(sent().at(-1).body.text, /^Which session is this for\?/)
+  await bot.handle(sends({ photo: photo('shot'), caption: '7: look' }))
+  assert.match(sent().at(-1).body.text, /^There is no session 7\./)
+  assert.equal(calls.some((call) => call.method === 'getFile'), false)
+
+  await bot.handle(sends({ document: { file_id: 'broken' }, caption: '1: look' }))
+  assert.equal(sent().at(-1).body.text, "Not sent: The file can&#39;t be fetched from Telegram. Send it again.")
+  await bot.handle(sends({ voice: { file_id: 'v' }, caption: '1: look' })) // not a picture or document: not even its caption
+  assert.match(sent().at(-1).body.text, /A picture or a file goes the same way/)
+  assert.deepEqual([prompts, emitted], [[], []])
 })
 
 // ---- the page ---------------------------------------------------------------------------------------

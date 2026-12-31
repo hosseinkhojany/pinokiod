@@ -26,6 +26,8 @@ class Terminal {
       : kernel.path('temp', 'web-terminal')
 
     await fs.promises.mkdir(uploadRoot, { recursive: true })
+    // out of the commits of the project, whatever its own .gitignore says
+    if (baseCwd) await fs.promises.writeFile(path.join(uploadRoot, '.gitignore'), '*\n', { flag: 'wx' }).catch(() => {})
 
     const saved = []
     const failures = []
@@ -142,7 +144,8 @@ class Terminal {
     })
     let shellEmitAttempted = false
     let shellEmitSucceeded = false
-    if (params && params.id && kernel && kernel.shell && typeof kernel.shell.emit === 'function') {
+    // emit: false only saves; the caller types the paths itself (server/lib/telegram_sessions.js)
+    if (params.emit !== false && params.id && kernel && kernel.shell && typeof kernel.shell.emit === 'function') {
       try {
         shellEmitAttempted = true
         shellEmitSucceeded = kernel.shell.emit({

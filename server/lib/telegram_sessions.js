@@ -6,11 +6,14 @@
 //   /sessions                what runs, each with Watch: that one session is streamed until /unwatch
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
 //                            into the terminal with Enter. "2: text" does the same for session [2].
+//                            Pictures and files go with it: attached for the agent; for a terminal saved
+//                            in .pinokio-temp of its folder, with their paths typed after the text
 //   /new                     a project, then Claude, Codex, Gemini, a terminal or the AI Agent in its folder
 //
 // Terminals are looked at every 2 seconds; nothing is added where their output passes.
 const path = require("path")
 const escape = require("escape-html")
+const TerminalApi = require("../../kernel/api/terminal")
 
 const TICK = 2000
 const QUIET = 3000 // no new output for this long: it waits (a page calls a terminal idle after 3 s too)
@@ -110,6 +113,17 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     // Enter apart from the pasted text, a moment later, as a person would press it
     setTimeout(() => press(shell, "\r"), 150)
   }
+  // Saves files where a page saves what is dropped on a terminal. Gives back their paths, quoted for its shell
+  const save = async (shell, files) => {
+    const api = new TerminalApi()
+    const { files: saved } = await api.upload({ params: {
+      id: shell.id,
+      emit: false,
+      files: files.map(({ name }, index) => ({ key: `file${index}`, name })),
+      buffers: Object.fromEntries(files.map(({ data }, index) => [`file${index}`, data])),
+    } }, null, kernel)
+    return api.buildAttachmentPayload(saved, { shellInstance: shell })
+  }
   const keyRow = (shell) => [Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` }))]
   const shown = (shell) => `<pre>${escape(screen(shell)) || "(nothing on the screen)"}</pre>`
 
@@ -178,10 +192,12 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     audit(`${yes === "1" ? "allowed" : "refused"} the AI Agent something in ${agentTitle(found.session)}, on Telegram`)
     return yes === "1" ? "Allowed" : "Denied"
   })
-  bot.reply("agent", async (target, text) => {
+  bot.reply("agent", async (target, text, message, files) => {
     const session = sessionOf(target.id)
     if (!session) throw new Error("This session is gone.")
-    await agents.prompt(session, text)
+    const attached = []
+    for (const { name, data } of files) attached.push(await agents.attach(session, name, data))
+    await agents.prompt(session, text, attached)
     audit(`asked the AI Agent in ${agentTitle(target.id)}, on Telegram`)
   })
 
@@ -193,10 +209,12 @@ function telegramSessions(bot, { kernel, agents, terminals, audit = () => {}, ev
     press(shellOf(ref), KEYS[key])
     return `Pressed ${KEY_NAMES[key]}`
   })
-  bot.reply("terminal", (target, text) => {
+  bot.reply("terminal", async (target, text, message, files) => {
     const shell = kernel.shell && kernel.shell.get(target.id)
     if (!shell || shell.done) throw new Error("This terminal has ended.")
-    type(shell, text)
+    if (!files.length) return type(shell, text)
+    // the text first: cmd would open or run a path at the start of the line
+    type(shell, `${text || "See the attached files."} ${await save(shell, files)}`)
   })
   const look = async (now = Date.now()) => {
     if (!bot.ready()) return
