@@ -1,7 +1,7 @@
 // Which terminals Pinokio stops for sitting idle (server/lib/idle_terminals.js)
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { idleTerminals, stopIdleTerminals } = require('../server/lib/idle_terminals')
+const { idleTerminals, idleMinutes, stopIdleTerminals } = require('../server/lib/idle_terminals')
 
 const NOW = 10_000_000
 const OLD = NOW - 31 * 60_000
@@ -16,8 +16,35 @@ test('an idle terminal with only an empty prompt is stopped, also with shells an
 })
 
 test('a program below the terminal keeps it, also below a shell', async () => {
-  const processes = sampler([proc(10, 1, 'cmd.exe'), proc(11, 10, 'node.exe'), proc(20, 1, 'bash'), proc(21, 20, 'bash'), proc(22, 21, 'claude')])
+  const processes = sampler([proc(10, 1, 'cmd.exe'), proc(11, 10, 'node.exe'), proc(20, 1, 'bash'), proc(21, 20, 'bash'), proc(22, 21, 'vite.exe')])
   assert.deepEqual(await ids([shell('one', 10), shell('two', 20)], processes), [])
+})
+
+test('a coding agent that has no output is stopped with what it started, but a server beside it is not its own', async () => {
+  const processes = sampler([
+    proc(10, 1, 'cmd.exe'), proc(11, 10, 'node.exe'), proc(12, 11, 'cmd.exe'), proc(13, 12, 'claude.exe'), proc(14, 13, 'node.exe'), // Claude, and an MCP server of it
+    proc(20, 1, 'bash'), proc(21, 20, 'codex.exe'), proc(22, 21, 'npm.exe'),
+    proc(30, 1, 'cmd.exe'), proc(31, 30, 'node.exe'), // node alone is a program
+  ])
+  assert.deepEqual(await ids([shell('claude', 10), shell('codex', 20), shell('node', 30)], processes), ['claude', 'codex'])
+  assert.deepEqual(await ids([shell('claude', 10, { lastDataAt: NOW - 60_000 })], processes), [])
+})
+
+test('the minutes are the setting idle_minutes, 30 when it is not set or wrong, and 0 stops nothing', async () => {
+  const minutes = (value) => idleMinutes({ store: { get: () => value } })
+  assert.deepEqual([undefined, null, -1, 'x', 45, 0].map(minutes), [30, 30, 30, 30, 45, 0])
+  assert.equal(idleMinutes({}), 30)
+  const killed = []
+  const idle = { ...shell('one', 10), lastDataAt: NOW - 40 * 60_000, kill: () => killed.push('one') }
+  for (const [value, expected] of [[0, []], [60, []], [10, ['one']]]) {
+    killed.length = 0
+    let tick
+    stopIdleTerminals({ store: { get: () => value }, shell: { shells: [idle] } }, sampler([proc(10, 1, 'cmd.exe')]), (fn) => { tick = fn; return { unref() {} } })
+    const real = Date.now
+    Date.now = () => NOW
+    try { await tick() } finally { Date.now = real }
+    assert.deepEqual(killed, expected, String(value))
+  }
 })
 
 test('a terminal with recent output, a script shell, an ended shell and a plain pid are kept', async () => {

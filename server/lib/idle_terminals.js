@@ -1,15 +1,22 @@
-// Stops the terminals that nobody uses: no output for 30 minutes and no program in them, only the empty prompt.
-// A coding agent that waits for input, a server or a build is a program, so it keeps its terminal.
-// This is the rule of the restart gate in .claude/update-app/update-app.ps1 (Get-Busy).
+// Stops the terminals that nobody uses: no output for 30 minutes (the setting "idle_minutes" of the store; 0 is off)
+// and nothing in them but the empty prompt, or a coding agent (Claude, Codex, Gemini). A coding agent that waits
+// for input has no output either, and what it started (its MCP servers, its tools) goes with it. A server or a
+// build that is not below an agent is a program, so it keeps its terminal.
 //
 //   idleTerminals(shells, sampler, now, limit) -> the shells to stop
+//   idleMinutes(kernel)                        -> the minutes without output after which they stop
 //   stopIdleTerminals(kernel, sampler)         -> the timer that stops them; clearInterval it
+//
+// shortcut: an agent is known by the name of its process; Gemini runs as node, so it is not known yet.
+// The restart gate in .claude/update-app/update-app.ps1 (Get-Busy) sees these terminals as programs until they stop.
 const { getDescendantPids } = require("../../kernel/resource_usage/process_tree")
 
 const LIMIT = 30 * 60_000
 const EVERY = 5 * 60_000
 // Shells that run in a shell, and the console hosts that Windows puts below it
 const EMPTY = /^(cmd|powershell|pwsh|bash|sh|zsh|fish|conhost|openconsole)(\.exe)?$/i
+const AGENT = /^(claude|codex|gemini)(\.exe)?$/i
+const MINUTES = 30
 
 async function idleTerminals(shells, sampler, now = Date.now(), limit = LIMIT) {
   // terminal_id: only a terminal of a person, not a shell that a script of an app runs (kernel/shell.js)
@@ -20,18 +27,23 @@ async function idleTerminals(shells, sampler, now = Date.now(), limit = LIMIT) {
   if (!snapshot || !snapshot.available) return [] // cannot tell what runs, so keep it
   return idle.filter((shell) => {
     const pid = shell.ptyProcess.pid
-    for (const below of getDescendantPids(snapshot, [pid])) {
-      const entry = snapshot.processes.get(below)
-      if (below !== pid && !EMPTY.test(String((entry && entry.name) || "").split(/[\\/]/).pop())) return false
-    }
-    return true
+    const names = [...getDescendantPids(snapshot, [pid])].filter((below) => below !== pid)
+      .map((below) => String((snapshot.processes.get(below) || {}).name || "").split(/[\\/]/).pop())
+    return names.some((name) => AGENT.test(name)) || names.every((name) => EMPTY.test(name))
   })
+}
+
+function idleMinutes(kernel) {
+  const value = kernel.store && kernel.store.get("idle_minutes")
+  return Number.isFinite(value) && value >= 0 ? value : MINUTES
 }
 
 function stopIdleTerminals(kernel, sampler, every = setInterval) {
   const timer = every(async () => {
     try {
-      for (const shell of await idleTerminals(kernel.shell && kernel.shell.shells, sampler)) shell.kill("", true)
+      const minutes = idleMinutes(kernel)
+      if (!minutes) return
+      for (const shell of await idleTerminals(kernel.shell && kernel.shell.shells, sampler, Date.now(), minutes * 60_000)) shell.kill("", true)
     } catch (e) {
       console.log("idle terminals", e)
     }
@@ -40,4 +52,4 @@ function stopIdleTerminals(kernel, sampler, every = setInterval) {
   return timer
 }
 
-module.exports = { idleTerminals, stopIdleTerminals }
+module.exports = { idleTerminals, idleMinutes, stopIdleTerminals }

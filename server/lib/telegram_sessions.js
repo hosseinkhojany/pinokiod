@@ -317,8 +317,8 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     await bot.edit(message, `Ending ${name}…`, { chat })
     return "Ending"
   })
-  // The terminals that do nothing: a coding agent that waits for its next prompt (as it says itself: its output
-  // tells nothing, its screen changes while it waits), or only an empty prompt with no output for 3 seconds.
+  // The terminals that do nothing: Claude Code that waits for its next prompt (as it says itself), or a terminal
+  // with only an empty prompt or another coding agent, and no output for 3 seconds (idle_terminals.js).
   // A server or a build is not idle, also when it is quiet. Only those that the user may end, as End session
   const idle = async (user) => {
     const now = Date.now()

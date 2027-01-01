@@ -6,11 +6,13 @@
 //   /clone url     clones a Git repository into ~/pinokio-projects and adds it as a project, with its progress
 //   /open folder   adds a folder of this computer as a project
 //   /login         GitHub and Hugging Face: shows the code to type on their page and tells when it is done
+//   /idle_time N   the minutes without output after which an idle terminal stops by itself (idle_terminals.js)
 //
 // The token of a login stays where the pages keep it. It never goes into a message.
 const escape = require("escape-html")
 const Access = require("./access")
 const { ROLES } = require("./people")
+const { idleMinutes } = require("./idle_terminals")
 
 const POLL = 3000
 const LOGIN_LIFE = 15 * 60_000
@@ -161,6 +163,17 @@ function telegramAdmin(bot, { kernel, projects }) {
     const job = await projects.clone({ url, parent: projects.defaultParent, name })
     const message = await bot.send(`⏳ Cloning <b>${escape(name)}</b>…`, { chat: user.chat, buttons: [[{ text: "Cancel", callback_data: `ap:cc:${job}` }]] })
     background(user, () => cloning(user, message, job, name))
+  })
+  command("idle_time", "show or set after how many minutes an idle terminal stops: /idle_time 30, 0 is off", (words, user) => {
+    const text = words.trim()
+    if (text) {
+      const minutes = Number(text)
+      if (!Number.isInteger(minutes) || minutes < 0 || minutes > 10080) return bot.send("Send whole minutes from 0 to 10080: <code>/idle_time 30</code>. 0 turns it off.", { chat: user.chat })
+      kernel.store.set("idle_minutes", minutes)
+      audit(`set idle terminals to stop after ${minutes} minutes`)
+    }
+    const minutes = idleMinutes(kernel)
+    return bot.send(minutes ? `A terminal with only an empty prompt or a coding agent stops after ${minutes} minutes without output.` : "Idle terminals do not stop by themselves.", { chat: user.chat })
   })
   command("open", "add a folder of this computer as a project: /open FOLDER", async (words, user) => {
     const folder = words.trim().replace(/^(["'])(.*)\1$/, "$2")

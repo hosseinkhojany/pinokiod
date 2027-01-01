@@ -5,7 +5,7 @@
 //   agentSessions(shells, sampler) -> Map: shell id -> { uri: "claude:<sessionId>", name, idle }
 //
 // idle is what Claude Code itself writes as status in that file: "idle" while it waits for the next prompt, "busy"
-// while it works. The output of its terminal cannot tell: the screen of Claude Code can change while it waits.
+// while it works. It does not depend on the output of the terminal.
 //
 // shortcut: Claude Code only (Codex and Gemini write no such file), and ~/.claude only, not
 // CLAUDE_CONFIG_DIR; upgrade when a terminal of another agent needs a name too.

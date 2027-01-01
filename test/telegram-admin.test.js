@@ -58,16 +58,33 @@ function setup(t) {
 }
 
 test('only the owner gets /people, /clone, /open and /login, not an admin of the list', async (t) => {
-  const { bot, people, sent, says, presses, projects } = setup(t)
+  const { bot, store, people, sent, says, presses, projects } = setup(t)
   const eve = people.add({ name: 'Eve', role: 'admin' })
   bot.keep(eve.token, { chat_id: EVE, chat_name: 'Eve' })
-  for (const text of ['/people', '/clone https://github.com/o/r', '/open /tmp/x', '/login']) {
+  for (const text of ['/people', '/clone https://github.com/o/r', '/open /tmp/x', '/login', '/idle_time 5']) {
     await says(EVE, text)
     assert.match(sent().at(-1).text, /Only the owner of this Pinokio/, text)
   }
   await presses(`ap:x:${eve.id}:1`, EVE)
   await presses('lg:o:gh:1', EVE)
-  assert.deepEqual([people.list().length, projects.cloned.length], [1, 0])
+  assert.deepEqual([people.list().length, projects.cloned.length, store.get('idle_minutes')], [1, 0, undefined])
+})
+
+test('/idle_time shows the minutes, sets them for the idle terminals, 0 is off, and a bad number changes nothing', async (t) => {
+  const { store, people, sent, says } = setup(t)
+  await says(OWNER, '/idle_time')
+  assert.equal(sent().at(-1).text, 'A terminal with only an empty prompt or a coding agent stops after 30 minutes without output.')
+  await says(OWNER, '/idle_time 45')
+  assert.equal(store.get('idle_minutes'), 45)
+  assert.match(sent().at(-1).text, /after 45 minutes/)
+  assert.match(people.recent(1)[0].what, /^set idle terminals to stop after 45 minutes, on Telegram$/)
+  for (const bad of ['-1', '2.5', 'soon', '99999']) {
+    await says(OWNER, `/idle_time ${bad}`)
+    assert.match(sent().at(-1).text, /^Send whole minutes from 0 to 10080/, bad)
+  }
+  assert.equal(store.get('idle_minutes'), 45)
+  await says(OWNER, '/idle_time 0')
+  assert.equal(sent().at(-1).text, 'Idle terminals do not stop by themselves.')
 })
 
 test('the owner adds a person, changes the role, projects and apps, makes a new code and removes them', async (t) => {
