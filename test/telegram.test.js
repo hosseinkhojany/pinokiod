@@ -300,6 +300,25 @@ test('/sessions lists what runs, and Watch streams the screen of a terminal', as
   assert.equal(sent().at(-1).body.text, 'No session is watched.')
 })
 
+test('only @name is typed without Enter, and the screen with its suggestions is streamed', async (t) => {
+  const { bot, sent, emitted, look } = several(t)
+  const typed = async (text, more) => {
+    emitted.length = 0
+    await bot.handle(says(OWNER, text, more))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return emitted.map((item) => item.emit)
+  }
+  await look(1000)
+  await bot.handle(says(OWNER, '/sessions')) // gives the numbers
+  assert.deepEqual(await typed('1: @applica'), ['@applica'])
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[1\]/) // it was not active
+  const before = sent().length
+  assert.deepEqual(await typed('@'), ['@'])
+  assert.equal(sent().length, before) // it is active already
+  assert.deepEqual(await typed('explain this'), ['explain this', '\r'])
+  assert.deepEqual(await typed('fix @src/app.js'), ['fix @src/app.js', '\r'])
+})
+
 test('End session asks first, then ends the terminal, and everybody who hears of it is told', async (t) => {
   const { bot, sent, calls, emitted, shells, kernel, look, people, to } = several(t)
   await look(1000)

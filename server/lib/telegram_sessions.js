@@ -158,11 +158,11 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     shell.setUserActive(true) // as keys from a page (socket.js)
     kernel.shell.emit({ id: shell.id, emit: key })
   }
-  const type = (shell, text) => {
+  const type = (shell, text, enter = true) => {
     shell.setUserActive(true)
     kernel.shell.emit({ id: shell.id, emit: text, paste: true })
     // Enter apart from the pasted text, a moment later, as a person would press it
-    setTimeout(() => press(shell, "\r"), 150)
+    if (enter) setTimeout(() => press(shell, "\r"), 150)
   }
   // Saves files where a page saves what is dropped on a terminal. Gives back their paths, quoted for its shell
   const save = async (shell, files) => {
@@ -368,6 +368,13 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   bot.reply("terminal", async (target, text, user, files) => {
     const shell = terminalOf(user, target.id, true)
     use(user, "terminal", shell.id)
+    // Only "@name": a coding agent shows the files it finds above its input. Without Enter, so that one can be chosen
+    // with the keys; the next message goes behind it
+    if (!files.length && /^@\S*$/.test(text)) {
+      type(shell, text, false)
+      if (!isActive(user.chat, target)) await watchTerminal(user, shell) // to see them
+      return
+    }
     if (!files.length) return type(shell, text)
     // the text first: cmd would open or run a path at the start of the line
     type(shell, `${text || "See the attached files."} ${await save(shell, files)}`)

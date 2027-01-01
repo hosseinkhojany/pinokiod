@@ -339,7 +339,7 @@ class Telegram {
   }
   help() {
     const lines = [...this.commands].map(([name, { description }]) => `/${name} ${escape(description)}`)
-    return [...lines, "", "Resume a session with /sessions or /previous_sessions, or start one with /new: it is active then, and what you write here goes to it. To write to another one, use its number, as <code>1: text</code>, or reply to one of its messages. Pictures and files go the same way."].join("\n")
+    return [...lines, "", "Resume a session with /sessions or /previous_sessions, or start one with /new: it is active then, and what you write here goes to it. To write to another one, use its number, as <code>1: text</code>, or reply to one of its messages. Pictures and files go the same way. To find a file for a coding agent, write only <code>@name</code>, press ↓ until it is marked, then Enter, and write the rest."].join("\n")
   }
 }
 
