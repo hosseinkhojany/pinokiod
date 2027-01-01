@@ -14,7 +14,8 @@
 //   /end_idle                the terminals that did nothing for 30 seconds (an empty prompt, or a coding agent
 //                            that waits), listed; End ends them after a second press
 //   /previous_sessions       what ran before, by project, each with Resume: as the list on the page of a
-//                            project (shell-sessions.js). For the owner and admins, as there
+//                            project (shell-sessions.js). For the owner and admins, as there. Resume sends the
+//                            chat so far as a file
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
 //                            into the terminal with Enter. "2: text" does the same for session [2].
 //                            Pictures and files go with it: attached for the agent; for a terminal saved
@@ -594,8 +595,11 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     const message = await bot.send(`⏳ Resuming ${what}…`, { chat: user.chat }).catch(() => null)
     audit(user, `resumed "${cut(item.name, 80)}" in ${item.workspace_name}`)
     open(user, message, what, async () => {
+      const chat = await terminals.chat(uri).catch(() => "")
       const id = await terminals.resume(item)
       names.set(id, item.name)
+      // not waited for, but it is in the queue before the screen, so that the keys stay at the end of the chat
+      if (chat) bot.document("chat.md", `# ${item.name.replace(/\s+/g, " ")}\n\n${chat}\n`, `💬 The chat of ${what} so far`, { chat: user.chat, target: { kind: "terminal", id } }).catch(() => {})
       return id
     }).finally(() => resuming.delete(uri))
     return "Resuming"

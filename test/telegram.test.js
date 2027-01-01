@@ -139,6 +139,7 @@ function sessions(t) {
   const past = []
   const inside = new Map()
   const written = new Map() // uri of a session -> { id, text }: its last answer
+  const chats = new Map() // uri of a session -> its chat
   const resumed = []
   const empty = new Set() // ids of terminals with only an empty prompt
   const terminals = {
@@ -146,6 +147,7 @@ function sessions(t) {
     idle: async (list) => list.filter((item) => empty.has(item.id)),
     agents: async () => new Map(inside),
     answer: async (uri) => written.get(uri) || null,
+    chat: async (uri) => chats.get(uri) || '',
     resume: async (item) => {
       resumed.push(item.uri)
       const [provider, session] = item.uri.split(':')
@@ -163,7 +165,7 @@ function sessions(t) {
   }
   const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, empty, written, resumed, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, empty, written, chats, resumed, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -725,7 +727,7 @@ test('what is written without a number goes to the active session of that chat, 
 })
 
 test('/previous_sessions lists by project what does not run, and Resume starts it once and makes it active', async (t) => {
-  const { bot, sent, calls, past, inside, resumed, shells, emitted, store, people, kernel } = several(t)
+  const { bot, sent, calls, past, inside, resumed, chats, shells, emitted, store, people, kernel } = several(t)
   const uuid = (n) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
   const item = (n, more) => ({ uri: `claude:${uuid(n)}`, name: `Session <${n}>`, summary: 'and then\nthis', provider_label: 'Claude', cwd: store.root, workspace_name: 'shop', resume_capable: true, timestamp: Date.now() - n * 3600_000, ...more })
   past.push(...Array.from({ length: 12 }, (_, n) => item(n + 1)), item(20, { cwd: 'C:/elsewhere' }), item(21, { resume_capable: false }), item(22, { cwd: 'C:/bank', summary: 'Session <22> starts the same' }))
@@ -753,11 +755,19 @@ test('/previous_sessions lists by project what does not run, and Resume starts i
   assert.doesNotMatch((await page(`pl:${BANK}:0`)).text, /starts the same/)
   for (const row of [first, await page(`pl:${SHOP}:8`)].flatMap(buttons)) assert.ok(Buffer.byteLength(row[1]) <= 64)
 
+  chats.set(`claude:${uuid(3)}`, '## You\n\nHello')
   await Promise.all([bot.handle(presses(`pr:claude:${uuid(3)}`)), settle().then(() => bot.handle(presses(`pr:claude:${uuid(3)}`)))])
   await settle()
   assert.deepEqual(resumed, [`claude:${uuid(3)}`])
   assert.match(sent().at(-1).body.text, /^👁 <b>\[\d+\] Session &lt;3&gt; · [^<]+<\/b> is active/)
   assert.equal(people.recent(1)[0].what, 'resumed "Session <3>" in shop, on Telegram')
+  // its chat comes as a file before the screen, and a reply to the file goes to it
+  const files = calls.filter((call) => call.method === 'sendDocument')
+  assert.deepEqual([files.length, files[0].body.document.name, await files[0].body.document.text()], [1, 'chat.md', '# Session <3>\n\n## You\n\nHello\n'])
+  assert.equal(files[0].body.caption, '💬 The chat of <b>Session &lt;3&gt;</b> so far')
+  assert.ok(calls.indexOf(files[0]) < calls.indexOf(sent().at(-1)))
+  await bot.handle(says(OWNER, 'from the file', { reply_to_message: { message_id: files[0].result.message_id } }))
+  assert.deepEqual([emitted.at(-1).id, emitted.at(-1).emit], [kernel.shell.shells.at(-1).id, 'from the file'])
   await bot.handle(says(OWNER, 'go on'))
   assert.deepEqual([emitted.at(-1).id, emitted.at(-1).emit], [kernel.shell.shells.at(-1).id, 'go on'])
   // one that runs is not started again, but active

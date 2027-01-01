@@ -112,7 +112,7 @@ const AppLogReportService = require("./lib/app_log_report")
 const AppSearchService = require("./lib/app_search")
 const AppPreferencesService = require("./lib/app_preferences")
 const ResourceUsageService = require("../kernel/resource_usage")
-const { agentSessions, lastAnswer } = require("./lib/shell_agent_sessions")
+const { agentSessions, lastAnswer, chatOf } = require("./lib/shell_agent_sessions")
 const { stopIdleTerminals, idleTerminals } = require("./lib/idle_terminals")
 
 function normalize(str) {
@@ -12759,6 +12759,8 @@ class Server {
       agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler),
       // The whole last answer of a coding agent, as text: the screen shows only its last lines
       answer: (uri) => lastAnswer(uri),
+      // The whole chat of a session, as Markdown
+      chat: (uri) => chatOf(uri),
       // Of these terminals, those without output for limit milliseconds, with only an empty prompt or a coding agent in them (idle_terminals.js)
       idle: (list, limit) => idleTerminals(list, this.resourceUsage.processSampler, Date.now(), limit)
     }
