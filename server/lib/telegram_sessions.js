@@ -10,8 +10,8 @@
 //                            terminal is gone
 //   /sessions                what runs, each with Resume: that session is active in the chat until /unwatch
 //                            or until another one is. It is streamed, and what the user writes goes to it
-//   /end_idle                the terminals that do nothing (an empty prompt, or a coding agent that waits for
-//                            input), listed; End ends them after a second press
+//   /end_idle                the terminals that do nothing (an empty prompt, or Claude Code that waits for its
+//                            next prompt), listed; End ends them after a second press
 //   /previous_sessions       what ran before, by project, each with Resume: as the list on the page of a
 //                            project (shell-sessions.js). For the owner and admins, as there
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
@@ -317,14 +317,15 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     await bot.edit(message, `Ending ${name}…`, { chat })
     return "Ending"
   })
-  // The terminals that do nothing: only an empty prompt, or a coding agent that waits for input. A server or a
-  // build is not idle, also when it is quiet. Only those that the user may end, as End session
+  // The terminals that do nothing: a coding agent that waits for its next prompt (as it says itself: its output
+  // tells nothing, its screen changes while it waits), or only an empty prompt with no output for 3 seconds.
+  // A server or a build is not idle, also when it is quiet. Only those that the user may end, as End session
   const idle = async (user) => {
     const now = Date.now()
-    const quiet = shells().filter((shell) => !shell.done && now - (shell.lastDataAt || shell.start_time || now) >= QUIET && may(user, { kind: "terminal", id: shell.id }, true))
-    if (!quiet.length || !terminals) return []
-    const [empty, inside] = await Promise.all([terminals.idle(quiet).catch(() => []), terminals.agents().catch(() => new Map())])
-    return quiet.filter((shell) => inside.has(shell.id) || empty.includes(shell))
+    const mine = shells().filter((shell) => !shell.done && may(user, { kind: "terminal", id: shell.id }, true))
+    if (!mine.length || !terminals) return []
+    const [empty, inside] = await Promise.all([terminals.idle(mine).catch(() => []), terminals.agents().catch(() => new Map())])
+    return mine.filter((shell) => (inside.has(shell.id) ? inside.get(shell.id).idle : now - (shell.lastDataAt || shell.start_time || now) >= QUIET && empty.includes(shell)))
   }
   // /end_idle shows which sessions it would end; the button ends those, if they are still idle. The list is kept
   // here and not in the button: its data has room for 64 bytes

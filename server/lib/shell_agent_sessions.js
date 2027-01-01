@@ -2,7 +2,10 @@
 // terminal is only "cmd". Claude Code writes ~/.claude/sessions/<pid>.json (sessionId, name) for each
 // session that runs, so a session whose process is below the process of a terminal is its session.
 //
-//   agentSessions(shells, sampler) -> Map: shell id -> { uri: "claude:<sessionId>", name }
+//   agentSessions(shells, sampler) -> Map: shell id -> { uri: "claude:<sessionId>", name, idle }
+//
+// idle is what Claude Code itself writes as status in that file: "idle" while it waits for the next prompt, "busy"
+// while it works. The output of its terminal cannot tell: the screen of Claude Code can change while it waits.
 //
 // shortcut: Claude Code only (Codex and Gemini write no such file), and ~/.claude only, not
 // CLAUDE_CONFIG_DIR; upgrade when a terminal of another agent needs a name too.
@@ -40,7 +43,7 @@ async function agentSessions(shells, sampler, dir = path.join(os.homedir(), ".cl
     const below = getDescendantPids(snapshot, [shell.ptyProcess.pid])
     // the newest, when a session runs inside a session
     const mine = sessions.filter((session) => below.has(session.pid)).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))[0]
-    if (mine) found.set(shell.id, { uri: `claude:${mine.sessionId}`, name: String(mine.name || "").trim() || "Claude" })
+    if (mine) found.set(shell.id, { uri: `claude:${mine.sessionId}`, name: String(mine.name || "").trim() || "Claude", idle: mine.status === "idle" })
   }
   return found
 }

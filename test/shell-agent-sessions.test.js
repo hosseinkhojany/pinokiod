@@ -20,15 +20,15 @@ function folder(t, sessions) {
 
 test('a session below a terminal is the session of that terminal, and its name', async (t) => {
   const dir = folder(t, [
-    { pid: 30, sessionId: 'a', name: 'Fix the login', startedAt: 1 },
-    { pid: 31, sessionId: 'b', name: ' ', startedAt: 1 },
+    { pid: 30, sessionId: 'a', name: 'Fix the login', startedAt: 1, status: 'idle' },
+    { pid: 31, sessionId: 'b', name: ' ', startedAt: 1, status: 'busy' },
     { pid: 99, sessionId: 'elsewhere', name: 'Not here', startedAt: 1 },
   ])
   const processes = sampler([proc(10, 1), proc(20, 10), proc(30, 20), proc(11, 1), proc(31, 11), proc(99, 1)])
   const found = await agentSessions([shell('one', 10), shell('two', 11), shell('three', 12), shell('done', 10, { done: true })], processes, dir)
   assert.deepEqual([...found], [
-    ['one', { uri: 'claude:a', name: 'Fix the login' }],
-    ['two', { uri: 'claude:b', name: 'Claude' }],
+    ['one', { uri: 'claude:a', name: 'Fix the login', idle: true }],
+    ['two', { uri: 'claude:b', name: 'Claude', idle: false }],
   ])
 })
 

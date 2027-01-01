@@ -335,8 +335,9 @@ test('/end_idle lists the terminals that do nothing, and ends only those that st
   assert.equal((await bot.handle(says(OWNER, '/end_idle')), sent().at(-1).body.text), 'No session is idle now.')
 
   empty.add(shells[0].id) // an empty prompt
-  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude' }) // a coding agent that waits
-  shells[2].lastDataAt = Date.now() // output now: not idle, a server that is quiet is not idle either
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true }) // Claude Code that waits: its screen changes, so its output says nothing
+  shells[1].lastDataAt = Date.now()
+  inside.set(shells[2].id, { uri: 'claude:def', name: 'Claude', idle: false }) // Claude Code that works is not idle, also when it is quiet
   await bot.handle(says(OWNER, '/end_idle'))
   assert.match(sent().at(-1).body.text, /^End these 2 idle sessions\? All that runs in them stops\.\n• \[1\] shop-terminal .*\n• \[2\] bank-terminal .*$/)
   assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard[0].map((button) => button.callback_data), ['ei:1', 'ei:0'])
@@ -347,7 +348,7 @@ test('/end_idle lists the terminals that do nothing, and ends only those that st
   assert.equal(kernel.shell.shells.length, 3)
 
   await bot.handle(says(OWNER, '/end_idle'))
-  shells[1].lastDataAt = Date.now() // the agent works again before the second press
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: false }) // the agent works again before the second press
   await bot.handle(presses('ei:1'))
   assert.deepEqual(kernel.shell.shells, [shells[1], shells[2]])
   assert.equal(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, 'Ended 1 of 2 idle sessions. The others work again or have ended.')
