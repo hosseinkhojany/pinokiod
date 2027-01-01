@@ -980,6 +980,7 @@ test('Windows cmd array shell.run marks only the conda launch quiet', async (t) 
   try {
     const kernel = {
       homedir: root,
+      store: { root },
       platform: 'win32',
       bracketedPasteSupport: { 'cmd.exe': false },
       envs: {},

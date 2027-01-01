@@ -1,9 +1,9 @@
 // People (server/lib/people.js): the page where the owner and admins decide who may use Pinokio.
 //
 //   GET  /people
-//   POST /people                 { name, role, projects, apps }  -> { ok, person }
+//   POST /people                 { name, role, projects, apps, rule }  -> { ok, person }
 //   POST /people/super-admin/code  { code }                -> { ok }
-//   POST /people/:id             { name, role, projects, apps }  -> { ok, person }
+//   POST /people/:id             { name, role, projects, apps, rule }  -> { ok, person }
 //   POST /people/:id/new-code    signs the person out      -> { ok, person }
 //   POST /people/:id/remove
 //
@@ -47,7 +47,7 @@ module.exports = function registerPeopleRoutes(app, { kernel, access, getPageCon
     }
   })
   const names = (person) => (kernel.store.get("projects") || []).filter((project) => person.projects.includes(project.id)).map((project) => project.name)
-  const rights = (person) => `${person.name}, ${person.role} of ${person.role === "admin" ? "everything" : [...names(person), ...person.apps.map((app) => `the app ${app}`)].join(", ") || "nothing"}`
+  const rights = (person) => `${person.name}, ${person.role} of ${person.role === "admin" ? "everything" : [...names(person), ...person.apps.map((app) => `the app ${app}`)].join(", ") || "nothing"}${person.rule && person.role === "developer" ? ", with a rule" : ""}`
   router.post("/", json((req) => people.add(req.body), (person) => `added ${rights(person)}`))
   router.post("/:id", json((req) => people.update(req.params.id, req.body), (person) => `changed ${rights(person)}`))
   router.post("/:id/new-code", json((req) => people.renew(req.params.id), (person) => `gave ${person.name} a new code`))

@@ -2,7 +2,8 @@
 // pages People, Projects and Login do. Admins of the People list do not get it here.
 //
 //   /people        the list; each person has buttons for the role, the projects and apps they may use, their
-//                  access code, a link that connects their Telegram, and Remove. "Add person" asks for a name
+//                  access code, a link that connects their Telegram, and Remove; for a developer also the rule for
+//                  Claude Code (rules.js). "Add person" asks for a name
 //   /clone url     clones a Git repository into ~/pinokio-projects and adds it as a project, with its progress
 //   /open folder   adds a folder of this computer as a project; without a folder, buttons walk through the folders
 //   /login         GitHub and Hugging Face: shows the code to type on their page and tells when it is done
@@ -12,6 +13,7 @@
 const escape = require("escape-html")
 const Access = require("./access")
 const { ROLES } = require("./people")
+const { LIMIT } = require("./rules")
 const { idleMinutes } = require("./idle_terminals")
 
 const POLL = 3000
@@ -54,10 +56,13 @@ function telegramAdmin(bot, { kernel, projects }) {
     const here = bot.state().people.find((item) => item.id === id) || {}
     const given = [...projects.list().filter((project) => person.projects.includes(project.id)).map((project) => project.name), ...(person.apps || []).map((app) => `the app ${app}`)]
     const rights = person.role === "admin" ? "everything" : given.join(", ") || "nothing"
+    const developer = person.role === "developer"
+    const rule = developer ? `\nRule for Claude Code: ${person.rule ? `<blockquote>${escape(person.rule)}</blockquote>` : "none"}` : ""
     const telegram = here.paired ? `connected (${here.chat})` : here.invited ? "invited, not connected yet" : "not invited"
-    return show(user, pressed, `<b>${escape(person.name)}</b> · ${person.role}\nMay use: ${escape(rights)}\nAccess code: <code>${Access.readable(person.code)}</code>\nTelegram: ${escape(telegram)}`, [
+    return show(user, pressed, `<b>${escape(person.name)}</b> · ${person.role}\nMay use: ${escape(rights)}\nAccess code: <code>${Access.readable(person.code)}</code>\nTelegram: ${escape(telegram)}${rule}`, [
       ROLES.map((role) => ({ text: role === person.role ? `✓ ${role}` : role, callback_data: `ap:r:${id}:${role}` })),
       ...(person.role === "admin" ? [] : [[{ text: "Projects", callback_data: `ap:p:${id}` }, { text: "Apps", callback_data: `ap:a:${id}` }]]),
+      ...(developer ? [[{ text: person.rule ? "Change rule" : "Add rule", callback_data: `ap:u:${id}` }, ...(person.rule ? [{ text: "Remove rule", callback_data: `ap:u:${id}:0` }] : [])]] : []),
       [{ text: "Telegram link", callback_data: `ap:t:${id}` }, { text: "New code", callback_data: `ap:c:${id}` }],
       [{ text: "Remove", callback_data: `ap:x:${id}` }, { text: "◂ People", callback_data: "ap:l" }],
     ])
@@ -104,6 +109,13 @@ function telegramAdmin(bot, { kernel, projects }) {
       const now = change({ [key]: toggle(person[key] || [], thing) })
       audit(`changed what ${now.name} may use`)
       await pick(user, pressed, now, verb === "pt" ? "Projects" : "Apps", verb === "pt" ? projectItems(now) : appItems(now))
+    } else if (verb === "u" && arg === "0") {
+      const now = change({ rule: "" })
+      audit(`removed the rule of ${now.name}`)
+      await personScreen(user, pressed, now)
+      return "Rule removed"
+    } else if (verb === "u") {
+      await bot.send(`Reply to this message with the rule for <b>${escape(person.name)}</b>, up to ${LIMIT} characters. For example: Change only .md files in the folder docs.\n\nClaude Code gets it with each message of this person. It asks Claude Code to keep to it, but does not lock files. Codex and Gemini do not get it.`, { chat: user.chat, target: { kind: "person-rule", id } })
     } else if (verb === "c") {
       const now = people.renew(id)
       audit(`gave ${now.name} a new code`)
@@ -136,6 +148,15 @@ function telegramAdmin(bot, { kernel, projects }) {
     only(user)
     const person = people.add({ name: text, role: "viewer", projects: [], apps: [] })
     audit(`added ${person.name} as viewer`)
+    await personScreen(user, null, person)
+  })
+
+  bot.reply("person-rule", async (target, text, user) => {
+    only(user)
+    if (!text) throw new Error("Write the rule as text.")
+    const { name, role, projects: given, apps: open = [] } = people.get(target.id)
+    const person = people.update(target.id, { name, role, projects: given, apps: open, rule: text })
+    audit(`changed the rule of ${person.name}`)
     await personScreen(user, null, person)
   })
 

@@ -9,8 +9,8 @@ const read = (name) => fs.readFileSync(path.resolve(__dirname, '../server/public
 
 test('the chosen projects and apps are sent, and an admin is asked for neither', async (t) => {
   const box = (name, value, checked) => `<input type="checkbox" name="${name}" value="${value}" ${checked ? 'checked' : ''}>`
-  const dom = new JSDOM(`<form data-person=""><input name="name" value="Ada"><select name="role"><option value="viewer"></option><option value="admin"></option></select>
-    <div data-person-projects>${box('projects', 'p1', true)}${box('projects', 'p2')}</div><div data-person-projects>${box('apps', 'notes', true)}${box('apps', 'my paint', true)}${box('apps', 'x')}</div>
+  const dom = new JSDOM(`<form data-person=""><input name="name" value="Ada"><select name="role"><option value="viewer"></option><option value="developer"></option><option value="admin"></option></select>
+    <div data-person-projects>${box('projects', 'p1', true)}${box('projects', 'p2')}</div><div data-person-projects>${box('apps', 'notes', true)}${box('apps', 'my paint', true)}${box('apps', 'x')}</div><label data-person-rule><textarea name="rule">Only docs</textarea></label>
     <button type="submit">Add to list</button></form><div data-people-error hidden></div>`, { url: 'http://localhost:42000/people', runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const { window } = dom
@@ -20,13 +20,15 @@ test('the chosen projects and apps are sent, and an admin is asked for neither',
   const role = window.document.querySelector('select')
   const hidden = (value) => { role.value = value; role.dispatchEvent(new window.Event('change')); return [...window.document.querySelectorAll('[data-person-projects]')].map((list) => list.hidden) }
   assert.deepEqual([hidden('admin'), hidden('viewer')], [[true, true], [false, false]])
+  const ruled = (value) => { hidden(value); return !window.document.querySelector('[data-person-rule]').hidden }
+  assert.deepEqual([ruled('admin'), ruled('developer'), ruled('viewer')], [false, true, false])
   window.document.querySelector('button').click()
-  assert.deepEqual(sent, [{ name: 'Ada', role: 'viewer', projects: ['p1'], apps: ['notes', 'my paint'] }])
+  assert.deepEqual(sent, [{ name: 'Ada', role: 'viewer', projects: ['p1'], apps: ['notes', 'my paint'], rule: 'Only docs' }])
 })
 
 test('Save shows that it is at work, and is free again after an error', async (t) => {
   const dom = new JSDOM(`<form data-person=""><input name="name" value="Ada"><select name="role"><option value="viewer"></option></select>
-    <div data-person-projects></div><button type="submit">Add to list</button></form><div data-people-error hidden></div>`, { url: 'http://localhost:42000/people', runScripts: 'outside-only' })
+    <div data-person-projects></div><label data-person-rule><textarea name="rule"></textarea></label><button type="submit">Add to list</button></form><div data-people-error hidden></div>`, { url: 'http://localhost:42000/people', runScripts: 'outside-only' })
   t.after(() => dom.window.close())
   const { window } = dom
   let answer

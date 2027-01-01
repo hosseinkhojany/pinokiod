@@ -85,7 +85,7 @@ test('Shell restores its process environment and preserves elevation error outpu
   for (const synchronous of [true, false]) {
     const originalEnv = process.env
     const error = new Error('fixture elevation failure')
-    const shell = new Shell({ shell: { add() {} } })
+    const shell = new Shell({ shell: { add() {} }, store: { root } })
     shell.init_env = async () => { shell.env = { ...process.env, TEMP: root, 'ProgramFiles(x86)': 'fixture programs' } }
     const mock = t.mock.method(sudo, 'exec', (command, options, callback) => {
       assert.equal(process.env['ProgramFiles(x86)'], 'fixture programs')
@@ -97,6 +97,7 @@ test('Shell restores its process environment and preserves elevation error outpu
       if (synchronous) await assert.rejects(run(), failure => failure === error)
       else assert.equal(await run(), 'fixture output')
       assert.equal(process.env, originalEnv)
+      assert.equal(path.dirname(shell.env.PINOKIO_RULE_FILE), path.join(root, 'rules')) // server/lib/rules.js
     } finally {
       mock.mock.restore()
       if (shell.vt) shell.vt.dispose()

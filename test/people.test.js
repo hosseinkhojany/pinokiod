@@ -429,6 +429,12 @@ test('only the owner and admins manage people, from the pages of Pinokio', async
   assert.deepEqual([...page.querySelectorAll('[data-person-name]')].map((node) => node.dataset.personName), ['admin', 'developer', 'Bo'])
   assert.ok(page.body.textContent.includes(Access.readable(people.get(id).code)))
   assert.equal((await ask('/people')).text.includes(people.get(id).token), false)
+  // the rule for Claude Code: shown for a developer only, and kept by a form without it
+  const rule = async () => (await ask('/people')).page().querySelector('[data-person-name=Bo] [data-person-rule]')
+  await post(`/${id}`, { name: 'Bo', role: 'developer', projects: [], rule: 'Only </textarea><b>docs' })
+  assert.deepEqual([(await rule()).hidden, (await rule()).querySelector('textarea').value], [false, 'Only </textarea><b>docs'])
+  await post(`/${id}`, { name: 'Bo', role: 'viewer', projects: [] })
+  assert.deepEqual([(await rule()).hidden, people.get(id).rule], [true, 'Only </textarea><b>docs'])
   assert.equal((await post(`/${id}/remove`)).json().ok, true)
   assert.equal((await post(`/${id}/remove`)).status, 404)
 })

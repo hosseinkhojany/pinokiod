@@ -13,6 +13,7 @@
 const crypto = require("crypto")
 const fs = require("fs")
 const path = require("path")
+const Rules = require("./rules")
 
 const STORE_KEY = "people"
 const ROLES = ["admin", "developer", "viewer"]
@@ -34,6 +35,7 @@ class People {
     this.kernel = kernel
     this.newCode = newCode
     this.changed = changed
+    this.rules = null // rules.js, set by the server
   }
 
   // ---- the list --------------------------------------------------------------
@@ -47,21 +49,29 @@ class People {
     return person
   }
   save(people, id) {
+    if (this.rules) this.rules.sync(people) // first: when it fails, nothing is saved
     this.kernel.store.set(STORE_KEY, people)
     this.changed(id)
   }
-  // What a form sends, checked
-  read({ name, role, projects, apps } = {}, id) {
+  // Somebody typed in a terminal. person is null for the owner
+  typed(person, shell) {
+    if (this.rules) this.rules.use(shell, person)
+  }
+  // What a form sends, checked. Without a rule in it, the rule stays as it is
+  read({ name, role, projects, apps, rule } = {}, id) {
     const clean = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : ""
     if (!clean || clean.length > 60) throw fail(400, "Enter a name of up to 60 characters.")
     if (clean.toLowerCase() === "super admin" || this.list().some((item) => item.id !== id && item.name.toLowerCase() === clean.toLowerCase())) throw fail(409, `${clean} is on the list already.`)
     if (!ROLES.includes(role)) throw fail(400, "Choose a role.")
+    const text = typeof rule === "string" ? rule.replace(/\r\n?/g, "\n").trim() : undefined
+    if (text && text.length > Rules.LIMIT) throw fail(400, `A rule can have ${Rules.LIMIT} characters.`)
     const known = (this.kernel.store.get("projects") || []).map((project) => project.id)
     return {
       name: clean,
       role,
       projects: known.filter((project) => Array.isArray(projects) && projects.includes(project)),
       apps: this.appNames().filter((app) => Array.isArray(apps) && apps.includes(app)),
+      ...(text === undefined ? {} : { rule: text }),
     }
   }
   // An app has no id but the name of its folder

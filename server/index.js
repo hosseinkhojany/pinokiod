@@ -37,6 +37,7 @@ const registerTelegramRoutes = require('./routes/telegram')
 const Agents = require('./lib/agents')
 const AppRunTabs = require('./lib/app_run_tabs')
 const Access = require('./lib/access')
+const Rules = require('./lib/rules')
 const ServerAutolaunch = require('./autolaunch')
 const Git = require("../kernel/git")
 const TerminalApi = require('../kernel/api/terminal')
@@ -188,6 +189,8 @@ class Server {
     this.kernel = new Kernel(config.store)
     this.access = new Access({ kernel: this.kernel })
     this.access.people.changed = (id) => { if (this.socket) this.socket.closePerson(id) }
+    this.access.people.rules = new Rules({ folder: path.join(this.kernel.store.root, "rules"), settings: path.join(os.homedir(), ".claude", "settings.json") })
+    try { this.access.people.rules.sync(this.access.people.list()) } catch (error) { console.error("[people]", error.message) }
 //    this.tunnels = {}
     this.version = {
       pinokiod: packagejson.version,

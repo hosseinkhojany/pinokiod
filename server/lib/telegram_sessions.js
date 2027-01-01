@@ -136,6 +136,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const use = (user, kind, id) => {
     numbers.get(numberOf(kind, id)).used.add(user.chat)
     lastUsers.set(id, { person: user.person, at: Date.now() })
+    if (kind === "terminal") people.typed(user.person, kernel.shell.get(id)) // before the keys that follow
   }
   // For the owner: which other person used a session last. typed: when a terminal got its last key. A later one came
   // from a page, which does not say whose it was; Enter follows a text from here after 150 ms

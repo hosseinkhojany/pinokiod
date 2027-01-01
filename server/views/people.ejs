@@ -19,6 +19,7 @@
     .person-projects label .task-detail-meta { margin: 0 }
     .person { padding: 12px 0; border-top: 1px solid var(--task-border) }
     .task-section-head + .person { border-top: 0; padding-top: 0 }
+    [data-person-rule][hidden] { display: none }
     .person-code { font-family: ui-monospace, monospace; font-weight: 700; user-select: all }
     .person details { margin-top: 8px }
     .person summary { cursor: pointer; color: var(--task-muted); font-size: 12px }
@@ -56,6 +57,11 @@
         <% }) %>
         <% if (!apps.length) { %><p class="task-detail-meta">No apps yet. Install or create one first.</p><% } %>
       </fieldset>
+      <label class="task-field" data-person-rule <%= person.role === "developer" ? "" : "hidden" %>>
+        <span class="task-label">Rule for Claude Code</span>
+        <textarea class="task-textarea" name="rule" rows="4" maxlength="2000" dir="auto" placeholder="For example: Change only .md files in the folder docs. Do not touch other files."><%= person.rule || "" %></textarea>
+        <span class="task-detail-meta">Claude Code gets this text with each message of this person, here and on Telegram. It asks Claude Code to keep to it, but does not lock files: this person can still change others with the file editor, a command or another coding agent. Codex and Gemini do not get it. While somebody has a rule, Pinokio keeps a hook for it in <code>~/.claude/settings.json</code>.</span>
+      </label>
   <% } %>
   <main>
   <div class="task-container">

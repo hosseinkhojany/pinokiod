@@ -398,6 +398,7 @@ class Socket {
               const shell = this.parent.kernel.shell.get(req.id)
               if (shell) {
                 shell.setUserActive(true)
+                access.people.typed(ws._person, shell)
               }
             }
             this.parent.kernel.shell.emit(req)
@@ -410,6 +411,7 @@ class Socket {
             }
             if (shell) {
               shell.setUserActive(true)
+              access.people.typed(ws._person, shell) // before the key: Enter sends the message
             }
             this.parent.kernel.shell.emit({
               id: keyId,

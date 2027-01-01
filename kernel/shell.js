@@ -539,6 +539,8 @@ class Shell {
     // 2. env
     // default env
     await this.init_env(params)
+    // where the rule of the person who types here is, if there is one (server/lib/rules.js)
+    this.env.PINOKIO_RULE_FILE = path.join(this.kernel.store.root, "rules", `${uuidv4()}.txt`)
     if (this.ownerStopped()) {
       return ""
     }

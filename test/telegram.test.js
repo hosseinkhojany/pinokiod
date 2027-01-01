@@ -716,6 +716,10 @@ test('the owner is told about all sessions, the others about those they use or w
   assert.deepEqual(news(ADA), ['⏸ [1] shop-terminal · ' + path.basename(shop.path) + ' waits.'])
   assert.deepEqual([news(OWNER).length, news(BEN), news(EVE)], [2, [], []])
 
+  // who types is noted before the text goes in: for the rule of that person (rules.js)
+  const noted = []
+  people.typed = (person, item) => noted.push([person ? person.name : 'owner', item.id])
+
   // the same message number in two chats: each reply goes to the session of its own chat
   bot.remember(OWNER, 900, { kind: 'terminal', id: bank.id })
   bot.remember(ADA, 900, { kind: 'terminal', id: shop.id })
@@ -725,6 +729,7 @@ test('the owner is told about all sessions, the others about those they use or w
   await bot.handle(says(OWNER, 'one', { reply_to_message: { message_id: 900 } }))
   await bot.handle(says(ADA, 'two', { reply_to_message: { message_id: 900 } }))
   assert.deepEqual(typed, [[bank.id, 'one'], [shop.id, 'two']])
+  assert.deepEqual(noted, [['owner', bank.id], ['Ada', shop.id]])
 
   // two watch at the same time; one stops, the other goes on
   await bot.handle(presses('w:t:1', ADA))

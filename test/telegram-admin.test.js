@@ -128,6 +128,32 @@ test('the owner adds a person, changes the role, projects and apps, makes a new 
   assert.match(fs.readFileSync(path.join(people.kernel.store.root, 'audit.log'), 'utf8'), /"who":"Telegram","what":"removed Zed, on Telegram"/)
 })
 
+test('the owner gives a developer a rule for Claude Code, changes the rest without losing it, and removes it', async (t) => {
+  const { people, sent, edits, keys, says, presses, calls, bot } = setup(t)
+  const zed = people.add({ name: 'Zed', role: 'viewer' })
+  const labels = (body) => keys(body).map((button) => button.text).filter((text) => /rule/.test(text))
+  await presses(`ap:s:${zed.id}`)
+  assert.deepEqual(labels(edits().at(-1)), []) // a viewer writes to no agent
+  await presses(`ap:r:${zed.id}:developer`)
+  assert.deepEqual(labels(edits().at(-1)), ['Add rule'])
+  await presses(`ap:u:${zed.id}`)
+  const asked = calls.filter((call) => call.method === 'sendMessage').at(-1)
+  await says(OWNER, 'Only <docs>', { reply_to_message: { message_id: asked.result.message_id } })
+  assert.equal(people.get(zed.id).rule, 'Only <docs>')
+  assert.match(sent().at(-1).text, /Rule for Claude Code: <blockquote>Only &lt;docs&gt;<\/blockquote>/)
+  assert.deepEqual(labels(sent().at(-1)), ['Change rule', 'Remove rule'])
+  await presses(`ap:pt:${zed.id}:${SHOP.slice(0, 8)}`)
+  assert.equal(people.get(zed.id).rule, 'Only <docs>')
+  // an admin of the list can't, also not with a message that asks for it
+  const eve = people.add({ name: 'Eve', role: 'admin' })
+  bot.keep(eve.token, { chat_id: EVE, chat_name: 'Eve' })
+  bot.remember(EVE, 900, { kind: 'person-rule', id: zed.id })
+  await says(EVE, 'anything', { reply_to_message: { message_id: 900 } })
+  assert.equal(people.get(zed.id).rule, 'Only <docs>')
+  await presses(`ap:u:${zed.id}:0`)
+  assert.equal(people.get(zed.id).rule, '')
+})
+
 test('the link for a person connects their own Telegram once', async (t) => {
   const { bot, people, sent, edits, says, presses } = setup(t)
   const zed = people.add({ name: 'Zed', role: 'developer' })
