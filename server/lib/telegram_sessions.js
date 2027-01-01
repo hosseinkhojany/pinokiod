@@ -3,6 +3,7 @@
 // The owner hears of all sessions. The others hear of those they started, wrote to or watch. An admin of the
 // People list can do what the owner can. Developers and viewers can do what people.js lets them do on the
 // pages: see and use the terminals of their projects, and no AI Agent. That is asked each time, not kept.
+// The owner also sees who of the others used the session last, if that was on Telegram: 👤 and the name.
 //
 //   AI Agent (agents.js)     a question with Allow and Deny; "finished" with the agent's last words; errors
 //   Terminals (kernel.shell) "waits" when the output stops after a person typed and it worked a while:
@@ -131,7 +132,17 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     numbers.set(numbers.size + 1, { kind, id, used: new Set() })
     return numbers.size
   }
-  const use = (user, kind, id) => numbers.get(numberOf(kind, id)).used.add(user.chat)
+  const lastUsers = new Map() // id of a session -> { person, at }: who used it last on Telegram
+  const use = (user, kind, id) => {
+    numbers.get(numberOf(kind, id)).used.add(user.chat)
+    lastUsers.set(id, { person: user.person, at: Date.now() })
+  }
+  // For the owner: which other person used a session last. typed: when a terminal got its last key. A later one came
+  // from a page, which does not say whose it was; Enter follows a text from here after 150 ms
+  const whoUsed = (user, id, typed = 0) => {
+    const { person, at } = lastUsers.get(id) || {}
+    return !user.person && person && typed - at < 1000 ? ` 👤 ${escape(person.name)}` : ""
+  }
   bot.numbered((number, user) => {
     const target = numbers.get(number)
     return target && may(user, target) ? target : undefined
@@ -202,9 +213,9 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const shown = (shell) => `<pre>${escape(screen(shell)) || "(nothing on the screen)"}</pre>`
 
   // An open dialog. A quote and not the black box of the live screen, so that the two are not mixed up
-  const question = (shell) => {
+  const question = (shell, who) => {
     const text = screen(shell).split("\n").filter((line) => !/^\s*[\u2500-\u257f.·-]{5,}\s*$/.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
-    return `❓ <b>Your answer is needed</b>\n${escape(terminalName(shell))}\n<blockquote>${escape(text) || "(nothing on the screen)"}</blockquote>\nPress a number, or ↓ ↑ and then Enter. This message does not change.`
+    return `❓ <b>Your answer is needed</b>\n${escape(terminalName(shell))}${who}\n<blockquote>${escape(text) || "(nothing on the screen)"}</blockquote>\nPress a number, or ↓ ↑ and then Enter. This message does not change.`
   }
 
   // The session that is active in a chat: it is streamed there, and gets what is written without a number
@@ -246,14 +257,19 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   let on = true
   const told = new Set(["ask", "status", "message", "tool", "error"]) // not the many pieces of a message while it is written
   agents.watchers.add((live, event) => {
+    if (event.type === "user") lastUsers.delete(live.id) // a new message, maybe from a page; one from here is noted after it
     if (!on || !told.has(event.type) || !bot.ready()) return
     const target = { kind: "agent", id: live.id }
+    const nameFor = (user) => `<b>${escape(agentName(live.id))}</b>${whoUsed(user, live.id)}`
     const tell = (users, html) => {
-      for (const { chat } of users) bot.send(html, { chat, target, buttons: isActive(chat, target) ? undefined : [[{ text: RESUME, callback_data: `w:a:${live.id}` }]] }).catch(() => {})
+      for (const user of users) tellOne(user.chat, html(user))
+    }
+    const tellOne = (chat, html) => {
+      bot.send(html, { chat, target, buttons: isActive(chat, target) ? undefined : [[{ text: RESUME, callback_data: `w:a:${live.id}` }]] }).catch(() => {})
     }
     if (event.type === "ask" && !event.outcome) {
-      const sent = hearersOf("agent", live.id).map(({ chat }) => ({ chat, message: bot.send(`❓ <b>${escape(agentName(live.id))}</b> asks to ${event.kind === "edit" ? "change" : "run"}:\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`, {
-        chat,
+      const sent = hearersOf("agent", live.id).map((user) => ({ chat: user.chat, message: bot.send(`❓ ${nameFor(user)} asks to ${event.kind === "edit" ? "change" : "run"}:\n<pre>${escape(cut(event.title, SCREEN_CHARS))}</pre>`, {
+        chat: user.chat,
         target,
         buttons: [[{ text: "Allow", callback_data: `aa:${event.id}:1` }, { text: "Deny", callback_data: `aa:${event.id}:0` }]],
       }).catch(() => null) }))
@@ -269,18 +285,18 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       statuses.set(live.id, event.status)
       if (event.status === "ready" && ["working", "waiting"].includes(was)) {
         const words = lastWords.get(live.id)
-        tell(hearersOf("agent", live.id), `✅ <b>${escape(agentName(live.id))}</b> finished.${words ? `\n\n${escape(cut(words, SCREEN_CHARS))}` : ""}`)
+        tell(hearersOf("agent", live.id), (user) => `✅ ${nameFor(user)} finished.${words ? `\n\n${escape(cut(words, SCREEN_CHARS))}` : ""}`)
       }
     } else if (event.type === "message") {
       lastWords.set(live.id, plain(event.html))
-      tell(watchersOf("agent", live.id), escape(cut(plain(event.html), SCREEN_CHARS)))
+      tell(watchersOf("agent", live.id), () => escape(cut(plain(event.html), SCREEN_CHARS)))
     } else if (event.type === "tool" && ["completed", "failed"].includes(event.status)) {
       // a tool can end twice (agents.js)
       const users = watchersOf("agent", live.id).filter(({ chat }) => !watched.get(chat).tools.has(event.id))
       for (const { chat } of users) watched.get(chat).tools.add(event.id)
-      tell(users, `▸ <code>${escape(cut(event.title, 300))}</code> — ${event.status}`)
+      tell(users, () => `▸ <code>${escape(cut(event.title, 300))}</code> — ${event.status}`)
     } else if (event.type === "error") {
-      tell(hearersOf("agent", live.id), `⚠️ <b>${escape(agentName(live.id))}</b>: ${escape(cut(event.text || "", SCREEN_CHARS))}`)
+      tell(hearersOf("agent", live.id), (user) => `⚠️ ${nameFor(user)}: ${escape(cut(event.text || "", SCREEN_CHARS))}`)
     }
   })
   bot.button("aa", (rest, user) => {
@@ -299,8 +315,8 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     if (!session) throw new Error("This session is gone.")
     const attached = []
     for (const { name, data } of files) attached.push(await agents.attach(session, name, data))
-    use(user, "agent", target.id)
     await agents.prompt(session, text, attached)
+    use(user, "agent", target.id) // after the "user" event; a message that was refused does not count
     audit(user, `asked the AI Agent in ${agentTitle(target.id)}`)
   })
 
@@ -384,6 +400,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   })
   bot.reply("terminal", async (target, text, user, files) => {
     const shell = terminalOf(user, target.id, true)
+    const paths = files.length ? await save(shell, files) : "" // can take a while
     use(user, "terminal", shell.id)
     // Only "@name": a coding agent shows the files it finds above its input. Without Enter, so that one can be chosen
     // with the keys; the next message goes behind it
@@ -394,7 +411,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     }
     if (!files.length) return type(shell, text)
     // the text first: cmd would open or run a path at the start of the line
-    type(shell, `${text || "See the attached files."} ${await save(shell, files)}`)
+    type(shell, `${text || "See the attached files."} ${paths}`)
   })
   // The whole last answer of a coding agent, if it has not been sent yet: the screen shows only its last lines
   const answerOf = async (shell) => {
@@ -411,11 +428,12 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       const answer = what === "waits" ? await answerOf(shell) : null
       const quote = answer && answer.question ? `\n<blockquote>${escape(cut(answer.question.replace(/\s+/g, " "), QUESTION))}</blockquote>` : ""
       for (const user of hearersOf("terminal", shell.id)) {
+        const who = whoUsed(user, shell.id, shell.lastUserInputAt)
         // before the screen, so that the keys stay at the end of the chat
-        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${quote}`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
+        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${who}${quote}`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
         if (filed && states.get(shell.id) === "done") continue // the file says it all; a question needs the screen and its keys
-        if (what === "waits") await bot.send(states.get(shell.id) === "asks" ? question(shell) : `⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
-        else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
+        if (what === "waits") await bot.send(states.get(shell.id) === "asks" ? question(shell, who) : `⏸ <b>${escape(terminalName(shell))}</b>${who} waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
+        else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b>${who} ended.`, { chat: user.chat }).catch(() => {})
       }
     }
     for (const [chat, mine] of [...watched]) {

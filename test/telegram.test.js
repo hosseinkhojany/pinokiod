@@ -387,7 +387,8 @@ test('End session asks first, then ends the terminal, and everybody who hears of
   assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^Ending <b>\[1\] shop-terminal/)
   assert.match(people.recent(1)[0].what, /^ended the terminal shop-terminal .*, on Telegram$/)
   await look(Date.now() + 5000)
-  for (const chat of [OWNER, ADA]) assert.match(to(chat).at(-1).text, /^⏹ <b>\[1\] shop-terminal .*<\/b> ended\.$/)
+  assert.match(to(OWNER).at(-1).text, /^⏹ <b>\[1\] shop-terminal .*<\/b> 👤 Ada ended\.$/)
+  assert.match(to(ADA).at(-1).text, /^⏹ <b>\[1\] shop-terminal .*<\/b> ended\.$/)
   await bot.handle(presses('te:1:1', ADA)) // pressed twice
   assert.equal(calls.at(-1).body.text, 'This terminal has ended.')
 })
@@ -772,6 +773,34 @@ test('the answer of a coding agent that another person uses comes to the owner t
   await look(start + 7000)
   const files = calls.filter((call) => call.method === 'sendDocument').map((call) => Number(call.body.chat_id))
   assert.deepEqual(files, [OWNER, ADA])
+  // the owner sees whose it is, until somebody types in the page, which does not say who
+  const named = () => calls.filter((call) => call.method === 'sendDocument').slice(-2).map((call) => call.body.caption.includes('👤 Ada'))
+  assert.deepEqual(named(), [true, false])
+  written.set('claude:s9', { id: 'u2', text: 'Done again' })
+  Object.assign(shop, { lastUserInputAt: start + 20_000, monitor: 'typed' })
+  await look(start + 20_000)
+  shop.monitor = 'more'
+  await look(start + 23_000)
+  await look(start + 27_000)
+  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 4)
+  assert.deepEqual(named(), [false, false])
+})
+
+test('the owner sees who wrote to the AI Agent on Telegram, and no name after a message from a page', async (t) => {
+  const { bot, agents, list, tell, to } = several(t)
+  await list(EVE)
+  const prompt = agents.prompt
+  agents.prompt = (...args) => { tell({ type: 'user' }); return prompt(...args) } // as agents.js
+  const finish = async () => {
+    tell({ type: 'status', status: 'working' })
+    tell({ type: 'status', status: 'ready' })
+    await settle()
+    return [OWNER, EVE].map((chat) => /finished/.test(to(chat).at(-1).text) && to(chat).at(-1).text.includes('👤 Eve'))
+  }
+  await bot.handle(says(EVE, '4: go on'))
+  assert.deepEqual(await finish(), [true, false])
+  tell({ type: 'user' })
+  assert.deepEqual(await finish(), [false, false])
 })
 
 // ---- the active session, and previous ones ----------------------------------------------------------
