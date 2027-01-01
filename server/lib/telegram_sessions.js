@@ -7,7 +7,8 @@
 //   AI Agent (agents.js)     a question with Allow and Deny; "finished" with the agent's last words; errors
 //   Terminals (kernel.shell) "waits" when the output stops after a person typed and it worked a while:
 //                            the screen, with keys to press and End session; "ended" when such a
-//                            terminal is gone
+//                            terminal is gone. When Claude Code is done, its whole answer comes as a file instead
+//                            of the screen
 //   /sessions                what runs, each with Resume: that session is active in the chat until /unwatch
 //                            or until another one is. It is streamed, and what the user writes goes to it
 //   /end_idle                the terminals that did nothing for 30 seconds (an empty prompt, or a coding agent
@@ -136,6 +137,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const shellOf = (user, ref, write) => terminalOf(user, (numbers.get(Number(ref)) || {}).id, write)
   const names = new Map() // id of a terminal -> the name of the coding agent's session in it
   const uris = new Map() // id of a terminal -> the uri of that session, "claude:<id>"
+  const resting = new Set() // ids of the terminals whose coding agent is done and asks nothing
   const answered = new Map() // id of a terminal -> the last answer of its session that was sent as a file
   const titleOf = (shell) => terminalTitle(shell, names.get(shell.id))
   const terminalName = (shell) => `[${numberOf("terminal", shell.id)}] ${titleOf(shell)}`
@@ -149,6 +151,8 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       // "Claude" stands for a session without a name (shell_agent_sessions.js)
       if (agent && (agent.name !== "Claude" || !names.has(shell.id))) names.set(shell.id, agent.name)
       if (agent) uris.set(shell.id, agent.uri)
+      if (agent && agent.done) resting.add(shell.id)
+      else resting.delete(shell.id)
       const [, provider, session] = /^shell\/terminals-([a-z]+)-([^?]+)/.exec(shell.id) || []
       if (agent || session) found.set(agent ? agent.uri : `${provider}:${session}`, shell.id)
     }
@@ -389,12 +393,13 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const look = async (now = Date.now()) => {
     if (!bot.ready()) return
     const news = step(seen, shells(), now)
-    if (news.length) await running() // for the names
+    if (news.length) await running() // for the names, and who is done
     for (const { type: what, shell } of news) {
       const answer = what === "waits" ? await answerOf(shell) : null
       for (const user of hearersOf("terminal", shell.id)) {
         // before the screen, so that the keys stay at the end of the chat
-        if (answer) await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => {})
+        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
+        if (filed && resting.has(shell.id)) continue // the file says it all; a question needs the screen and its keys
         if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
       }

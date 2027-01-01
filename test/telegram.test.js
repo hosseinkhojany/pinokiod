@@ -227,7 +227,7 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   assert.match(sent().at(-1).body.text, /claude · shop<\/b> ended\./)
 })
 
-test('the whole last answer of a coding agent comes as a .md file before the screen, once', async (t) => {
+test('the whole last answer of a coding agent comes as a .md file, once, and with the screen only when it is not done', async (t) => {
   const { sent, calls, shell, inside, written, emitted, look, bot } = sessions(t)
   inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login' })
   written.set('claude:s9', { id: 'u1', text: '# Done\n\nThe login works.\n\n' + 'More.\n'.repeat(1000) })
@@ -264,6 +264,19 @@ test('the whole last answer of a coding agent comes as a .md file before the scr
   written.set('claude:s9', { id: 'u2', text: 'Next answer' })
   await turn(40_000)
   assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 2)
+
+  // done, and it asks nothing: the file is enough
+  const screens = () => sent().filter((call) => /waits\./.test(call.body.text)).length
+  const before = screens()
+  inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', done: true })
+  written.set('claude:s9', { id: 'u3', text: 'All done' })
+  await turn(60_000)
+  assert.deepEqual([calls.filter((call) => call.method === 'sendDocument').length, screens()], [3, before])
+  // the file can't be sent: the screen comes after all
+  bot.document = async () => { throw new Error('offline') }
+  written.set('claude:s9', { id: 'u4', text: 'Done again' })
+  await turn(80_000)
+  assert.equal(screens(), before + 1)
 })
 
 test('a script nobody typed in stays silent', async (t) => {
