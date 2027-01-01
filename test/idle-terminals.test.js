@@ -20,6 +20,23 @@ test('a program below the terminal keeps it, also below a shell', async () => {
   assert.deepEqual(await ids([shell('one', 10), shell('two', 20)], processes), [])
 })
 
+test('a program that lost its parent is found on the console of the terminal, and an unknown console keeps it', async () => {
+  // sh.exe (21) and what it runs: their parent, a bash, is gone
+  const processes = sampler([
+    proc(20, 1, 'bash.exe'), proc(21, 999, 'sh.exe'), proc(22, 21, 'node.exe'),
+    proc(30, 1, 'bash.exe'), proc(31, 998, 'sh.exe'), proc(32, 31, 'claude.exe'),
+    proc(40, 1, 'bash.exe'), proc(41, 40, 'bash.exe'),
+    proc(50, 1, 'bash.exe'),
+    proc(60, 1, 'cmd.exe'), proc(61, 60, 'node.exe'),
+  ])
+  const asked = []
+  const on = (pid, list) => shell(String(pid), pid, { ptyProcess: { pid, _agent: { _getConsoleProcessList: async () => { asked.push(pid); return list } } } })
+  const helper = 7777 // of node-pty: on the console, but not there when the processes were listed
+  const shells = [on(20, [helper, 22, 21, 20]), on(30, [helper, 32, 31, 30]), on(40, [helper, 41, 40]), on(50, [50]), on(60, [helper, 61, 60])]
+  assert.deepEqual(await ids(shells, processes), ['30', '40'])
+  assert.deepEqual(asked, [20, 30, 40, 50]) // 60 has a program in its tree already
+})
+
 test('a coding agent that has no output is stopped with what it started, but a server beside it is not its own', async () => {
   const processes = sampler([
     proc(10, 1, 'cmd.exe'), proc(11, 10, 'node.exe'), proc(12, 11, 'cmd.exe'), proc(13, 12, 'claude.exe'), proc(14, 13, 'node.exe'), // Claude, and an MCP server of it

@@ -20,6 +20,15 @@ const MINUTES = 30
 // The terminals of a person: with a terminal_id, or as the pages and Telegram start them (shell/terminals-<agent>-<session>, shell/workspace-<project>-terminal)
 const PERSONAL = /^shell\/(terminals-|workspace-[^?]*-terminal)/
 
+// The ids of the programs on the console of a terminal, or null when they can't be told. Windows only, [] elsewhere.
+// Git's bash runs a script, such as npm or npx, in a way that loses its parent, so the tree of processes does not
+// show what runs below it. node-pty has this list to end a terminal; it is not a public function of it.
+async function onConsole({ ptyProcess: { _agent: agent } }) {
+  if (!agent || !agent._getConsoleProcessList) return []
+  const pids = await agent._getConsoleProcessList()
+  return pids.length > 1 ? pids : null // its helper is on the list too; the shell alone is its answer when it failed
+}
+
 async function idleTerminals(shells, sampler, now = Date.now(), limit = LIMIT) {
   // only a terminal of a person, not a shell that a script of an app runs (kernel/shell.js)
   const idle = (shells || []).filter((shell) => shell && !shell.done && (shell.terminal_id || PERSONAL.test(String(shell.id))) && shell.ptyProcess && shell.ptyProcess.pid
@@ -27,12 +36,20 @@ async function idleTerminals(shells, sampler, now = Date.now(), limit = LIMIT) {
   if (!idle.length) return []
   const snapshot = await sampler.getSnapshot()
   if (!snapshot || !snapshot.available) return [] // cannot tell what runs, so keep it
-  return idle.filter((shell) => {
+  const stop = await Promise.all(idle.map(async (shell) => {
     const pid = shell.ptyProcess.pid
-    const names = [...getDescendantPids(snapshot, [pid])].filter((below) => below !== pid)
-      .map((below) => String((snapshot.processes.get(below) || {}).name || "").split(/[\\/]/).pop())
-    return names.some((name) => AGENT.test(name)) || names.every((name) => EMPTY.test(name))
-  })
+    const below = (pids) => [...getDescendantPids(snapshot, pids)].filter((id) => id !== pid)
+      .map((id) => String((snapshot.processes.get(id) || {}).name || "").split(/[\\/]/).pop())
+    const names = below([pid])
+    if (names.some((name) => AGENT.test(name))) return true
+    if (!names.every((name) => EMPTY.test(name))) return false
+    // looks empty: asked only now, as it starts a process
+    const pids = await onConsole(shell)
+    if (!pids) return false
+    const more = below(pids.filter((id) => snapshot.processes.has(id))) // not the helper of node-pty
+    return more.some((name) => AGENT.test(name)) || more.every((name) => EMPTY.test(name))
+  }))
+  return idle.filter((shell, index) => stop[index])
 }
 
 function idleMinutes(kernel) {
