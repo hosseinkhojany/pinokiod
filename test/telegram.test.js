@@ -270,7 +270,7 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   // done, and it asks nothing: the file is enough
   const screens = () => sent().filter((call) => /waits\./.test(call.body.text)).length
   const before = screens()
-  inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', done: true })
+  inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', idle: true, done: true })
   written.set('claude:s9', { id: 'u3', text: 'All done', question: `Is <this>\n\n  right? ${'long '.repeat(100)}` })
   await turn(60_000)
   assert.deepEqual([calls.filter((call) => call.method === 'sendDocument').length, screens()], [3, before])
@@ -284,6 +284,23 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   written.set('claude:s9', { id: 'u4', text: 'Done again' })
   await turn(80_000)
   assert.equal(screens(), before + 1)
+})
+
+test('a question of a coding agent looks different from the live screen', async (t) => {
+  const { sent, shell, inside, look, rows } = sessions(t)
+  rows.splice(0, rows.length, '────────────', ' Use <b>?', '', '', '', ' ❯ 1. Yes', '   2. No', '┄┄┄┄┄┄')
+  shell.vt.rows = rows.length
+  inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', idle: true, done: false })
+  await look(1000)
+  shell.lastUserInputAt = 2000
+  shell.monitor = 'typed'
+  await look(2000)
+  shell.monitor = 'asks'
+  await look(4600)
+  await look(8000)
+  const { text, reply_markup: keys } = sent().at(-1).body
+  assert.equal(text, '❓ <b>Your answer is needed</b>\n[1] Fix login · shop\n<blockquote>Use &lt;b&gt;?\n\n ❯ 1. Yes\n   2. No</blockquote>\nPress a number, or ↓ ↑ and then Enter. This message does not change.')
+  assert.deepEqual(keys.inline_keyboard[1].map((button) => button.text), ['↑', '↓', 'Enter', 'Esc'])
 })
 
 test('a script nobody typed in stays silent', async (t) => {

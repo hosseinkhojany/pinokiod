@@ -139,7 +139,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const shellOf = (user, ref, write) => terminalOf(user, (numbers.get(Number(ref)) || {}).id, write)
   const names = new Map() // id of a terminal -> the name of the coding agent's session in it
   const uris = new Map() // id of a terminal -> the uri of that session, "claude:<id>"
-  const resting = new Set() // ids of the terminals whose coding agent is done and asks nothing
+  const states = new Map() // id of a terminal -> "done" when its coding agent asks nothing, "asks" when a dialog is open in it
   const answered = new Map() // id of a terminal -> the last answer of its session that was sent as a file
   const titleOf = (shell) => terminalTitle(shell, names.get(shell.id))
   const terminalName = (shell) => `[${numberOf("terminal", shell.id)}] ${titleOf(shell)}`
@@ -153,8 +153,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       // "Claude" stands for a session without a name (shell_agent_sessions.js)
       if (agent && (agent.name !== "Claude" || !names.has(shell.id))) names.set(shell.id, agent.name)
       if (agent) uris.set(shell.id, agent.uri)
-      if (agent && agent.done) resting.add(shell.id)
-      else resting.delete(shell.id)
+      states.set(shell.id, agent && agent.idle ? (agent.done ? "done" : "asks") : "")
       const [, provider, session] = /^shell\/terminals-([a-z]+)-([^?]+)/.exec(shell.id) || []
       if (agent || session) found.set(agent ? agent.uri : `${provider}:${session}`, shell.id)
     }
@@ -195,6 +194,12 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     ],
   ] : [])
   const shown = (shell) => `<pre>${escape(screen(shell)) || "(nothing on the screen)"}</pre>`
+
+  // An open dialog. A quote and not the black box of the live screen, so that the two are not mixed up
+  const question = (shell) => {
+    const text = screen(shell).split("\n").filter((line) => !/^\s*[\u2500-\u257f.·-]{5,}\s*$/.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+    return `❓ <b>Your answer is needed</b>\n${escape(terminalName(shell))}\n<blockquote>${escape(text) || "(nothing on the screen)"}</blockquote>\nPress a number, or ↓ ↑ and then Enter. This message does not change.`
+  }
 
   // The session that is active in a chat: it is streamed there, and gets what is written without a number
   const watched = new Map() // chat -> { kind, id, title, message, ... }
@@ -402,8 +407,8 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
       for (const user of hearersOf("terminal", shell.id)) {
         // before the screen, so that the keys stay at the end of the chat
         const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${quote}`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
-        if (filed && resting.has(shell.id)) continue // the file says it all; a question needs the screen and its keys
-        if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
+        if (filed && states.get(shell.id) === "done") continue // the file says it all; a question needs the screen and its keys
+        if (what === "waits") await bot.send(states.get(shell.id) === "asks" ? question(shell) : `⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
       }
     }
