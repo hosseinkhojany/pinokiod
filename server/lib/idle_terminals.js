@@ -12,7 +12,7 @@
 const { getDescendantPids } = require("../../kernel/resource_usage/process_tree")
 
 const LIMIT = 30 * 60_000
-const EVERY = 5 * 60_000
+const EVERY = 60_000 // the sampler is asked only when a terminal is quiet for the whole time
 // Shells that run in a shell, and the console hosts that Windows puts below it
 const EMPTY = /^(cmd|powershell|pwsh|bash|sh|zsh|fish|conhost|openconsole)(\.exe)?$/i
 const AGENT = /^(claude|codex|gemini)(\.exe)?$/i
