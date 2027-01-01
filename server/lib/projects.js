@@ -90,9 +90,9 @@ async function resolveFolder(input) {
   return real
 }
 
-// The address that opens the Create app dialog, filled in to make a launcher for the project: an app
-// of My Apps that starts the code where it is. The agent the user picks there writes it.
-function makeAppUrl({ name, path: folder }) {
+// What a coding agent is asked to make a launcher for the project: an app of My Apps that starts the
+// code where it is. And the name of its folder, "" when none can be made from the name of the project.
+function makeAppRequest({ name, path: folder }) {
   const prompt = `Make a Pinokio app launcher for the project that is already on this computer, in this folder:
 ${folder}
 
@@ -110,10 +110,11 @@ The scripts:
 - reset.js deletes only what install.js made, never source files, data or .env.
 
 Ask me when a secret, a database or another service is missing. At the end, test install, start, the page and stop.`
-  // the dialog proposes a name itself when none is left
-  const id = name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80).replace(/^[-.]+|[-.]+$/g, "")
-  return `?${new URLSearchParams({ universal: "1", type: "create_app", name: id, prompt })}`
+  return { name: name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80).replace(/^[-.]+|[-.]+$/g, ""), prompt }
 }
+// The address that opens the Create app dialog, filled in with it. The user picks the agent there. The
+// dialog proposes a name itself when there is none.
+const makeAppUrl = (project) => `?${new URLSearchParams({ universal: "1", type: "create_app", ...makeAppRequest(project) })}`
 
 class Projects {
   constructor({ kernel, home = os.homedir() }) {
@@ -330,5 +331,6 @@ module.exports = Projects
 module.exports.parseCloneUrl = parseCloneUrl
 module.exports.withoutLogin = withoutLogin
 module.exports.fail = fail
+module.exports.makeAppRequest = makeAppRequest
 module.exports.makeAppUrl = makeAppUrl
 module.exports.text = text

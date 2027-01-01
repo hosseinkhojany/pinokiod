@@ -163,9 +163,17 @@ function sessions(t) {
       return id
     },
   }
+  const made = []
+  terminals.makeApp = async ({ project, provider, name = project.name }) => {
+    if (name === 'taken' || made.some((app) => app[2] === name)) throw Object.assign(new Error('Folder already exists.'), { status: 409 })
+    made.push([project.id, provider, name])
+    const id = `shell/workspace-app-${name}-terminal?session=new`
+    all.kernel.shell.shells.push({ ...shell, id, source_message: 'npx claude "My message is in SPEC.md."', lastUserInputAt: 0 })
+    return id
+  }
   const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, empty, written, chats, resumed, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, made, past, inside, empty, written, chats, resumed, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -452,6 +460,62 @@ test('/new starts a coding agent in a terminal of a project and watches it, or a
   assert.match(sent().at(-1).body.text, /^There is no session 9\./)
   await bot.handle(says(OWNER, '12:30 lunch')) // no such session: not sent anywhere
   assert.equal(emitted.length, 2)
+})
+
+test('/make_app starts a coding agent on a launcher for a project, asks for another name, and tells when it waits without a key', async (t) => {
+  const { bot, people, sent, calls, made, kernel, look } = sessions(t)
+  const edits = () => calls.filter((call) => call.method === 'editMessageText').map((call) => call.body)
+  const toast = () => calls.filter((call) => call.method === 'answerCallbackQuery').at(-1).body.text
+  await bot.handle(says(OWNER, '/make_app'))
+  assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard, [[{ text: 'shop', callback_data: 'm:p:p1' }]])
+  await bot.handle(presses('m:p:p1'))
+  assert.match(edits().at(-1).text, /^Which coding agent makes the app of <b>shop<\/b>\?/)
+  assert.deepEqual(edits().at(-1).reply_markup.inline_keyboard, [[{ text: 'Claude', callback_data: 'm:claude:p1' }, { text: 'Codex', callback_data: 'm:codex:p1' }]])
+  await bot.handle(presses('m:claude:p1'))
+  await settle()
+  assert.deepEqual(made, [['p1', 'claude', 'shop']])
+  assert.match(edits().at(-1).text, /^▶ Claude for the app of <b>shop<\/b> started as <b>\[1\]<\/b>\.$/)
+  assert.match(sent().at(-1).body.text, /^👁 <b>\[1\] .* is active/)
+  assert.match(people.recent(1)[0].what, /^started Claude to make an app of shop, on Telegram$/)
+
+  // it works on its request: nobody typed, and each time that it waits is told once
+  const shell = kernel.shell.shells.at(-1)
+  const waits = () => sent().filter((call) => /waits\./.test(call.body.text)).length
+  let now = Date.now()
+  const works = async () => {
+    for (let i = 0; i < 3; i += 1) { shell.monitor += '.'; await look(now += 2000) }
+    for (let i = 0; i < 3; i += 1) await look(now += 2000)
+  }
+  await works()
+  assert.equal(waits(), 1)
+  await works()
+  assert.equal(waits(), 2)
+
+  // the folder is there already: a reply gives another name
+  await bot.handle(presses('m:codex:p1'))
+  await settle()
+  assert.match(edits().at(-1).text, /^⚠️ Folder already exists\. Reply to this message with another name/)
+  const reply = (text, id) => bot.handle(says(OWNER, text, { reply_to_message: { message_id: id } }))
+  await reply('taken', 7)
+  await settle()
+  const again = calls.filter((call) => call.method === 'sendMessage' && /^⏳ Starting Codex/.test(call.body.text)).at(-1).result.message_id
+  await reply('shop-2', again)
+  await settle()
+  assert.deepEqual(made.at(-1), ['p1', 'codex', 'shop-2'])
+
+  // admins too; a developer not, also with a button that is not theirs
+  const [eve, ben] = [['Eve', 'admin', 8], ['Ben', 'developer', 9]].map(([name, role, chat]) => {
+    const person = people.add({ name, role, projects: ['p1'] })
+    bot.keep(person.token, { chat_id: chat, chat_name: name })
+    return chat
+  })
+  await bot.handle(says(eve, '/make_app'))
+  assert.equal(sent().at(-1).body.text, 'Make an app of which project?')
+  await bot.handle(says(ben, '/make_app'))
+  assert.match(sent().at(-1).body.text, /^Only the owner and the admins/)
+  await bot.handle(presses('m:claude:p1', ben))
+  assert.match(toast(), /^Only the owner and the admins/)
+  assert.equal(made.length, 2)
 })
 
 // ---- pictures and files -----------------------------------------------------------------------------

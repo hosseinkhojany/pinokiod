@@ -96,6 +96,7 @@ const { registerSessionFiles } = require("./lib/session_files")
 const { createPageUrl } = require("./lib/create_page_url")
 const { createJobs, registerJobRoutes } = require("./lib/agent_jobs")
 const RequestFile = require("../kernel/request_file")
+const { makeAppRequest } = require("./lib/projects")
 const { createTerminalGitResetHandler } = require("./lib/terminal_git_reset")
 const { createDesktopEventRouter } = require("./lib/desktop_event_router")
 const { deletePluginFolder } = require("./lib/plugin_delete")
@@ -12735,16 +12736,28 @@ class Server {
       this.kernel.api.process(request).catch((error) => console.error("[telegram] the terminal did not start:", error && error.message))
       return id
     }
+    const startCommand = (key) => {
+      const provider = getTerminalStarterProviders().find((item) => item.key === key)
+      return provider && (buildTerminalStartCommand(provider, provider.defaultLaunchMode) || provider.startCommand || provider.command)
+    }
     const terminals = {
       providers: () => getTerminalStarterProviders().map(({ key, label }) => ({ key, label })),
       // With the id of the project's own "New terminal": the project's page lists it and opens it. provider: "" for a plain one
-      start: ({ project, provider: key }) => {
-        const provider = getTerminalStarterProviders().find((item) => item.key === key)
+      start: ({ project, provider }) => runTerminal({
+        id: `shell/workspace-${project.id}-terminal?session=${crypto.randomUUID()}`,
+        path: project.path,
+        provider,
+        message: startCommand(provider)
+      }),
+      // "Make an app" of a project, without the Create dialog: the folder in My Apps with the request in its SPEC.md, and a coding agent that starts on it
+      makeApp: async ({ project, provider, name }) => {
+        const { name: folder, cwd } = await prepareUniversalCreateApp({ ...makeAppRequest({ name: name || project.name, path: project.path }), tool: provider })
+        await this.refreshTopLevelAppInventory()
         return runTerminal({
-          id: `shell/workspace-${project.id}-terminal?session=${crypto.randomUUID()}`,
-          path: project.path,
-          provider: key,
-          message: provider && (buildTerminalStartCommand(provider, provider.defaultLaunchMode) || provider.startCommand || provider.command)
+          id: `shell/workspace-app-${folder}-terminal?session=${crypto.randomUUID()}`,
+          path: cwd,
+          provider,
+          message: `${startCommand(provider)} ${shellQuote(RequestFile.line("SPEC.md"))}`
         })
       },
       // Earlier sessions of coding agents, as /home?mode=terminals lists them

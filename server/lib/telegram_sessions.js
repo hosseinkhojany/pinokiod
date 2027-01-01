@@ -21,6 +21,8 @@
 //                            Pictures and files go with it: attached for the agent; for a terminal saved
 //                            in .pinokio-temp of its folder, with their paths typed after the text
 //   /new                     a project, then Claude, Codex, Gemini, a terminal or the AI Agent in its folder
+//   /make_app                a project, then a coding agent that makes an app of it, as the button on the page of
+//                            the project. For the owner and admins, as there
 //
 // Terminals are looked at every 2 seconds; nothing is added where their output passes.
 const path = require("path")
@@ -77,7 +79,8 @@ function screen(shell) {
 }
 
 // One look at the terminals. `seen` keeps what was there before, by id. Gives back what to tell:
-// { type: "waits" | "ended", shell }. Only terminals a person typed in count: scripts run many.
+// { type: "waits" | "ended", shell }. Only terminals a person typed in count: scripts run many. And those that
+// began with a request, which have `since`: there each time that it works and then waits is told.
 function step(seen, shells, now) {
   const told = []
   const here = new Set()
@@ -92,18 +95,20 @@ function step(seen, shells, now) {
       continue
     }
     was.shell = shell
+    const asked = Math.max(typed, was.since || 0)
     if (output !== was.output) {
+      if (was.since && now - was.changed >= QUIET) was.since = now
       was.output = output
       was.changed = now
-    } else if (typed && was.toldFor !== typed && was.changed - typed >= WORK && now - was.changed >= QUIET) {
-      was.toldFor = typed
+    } else if (asked && was.toldFor !== asked && was.changed - asked >= WORK && now - was.changed >= QUIET) {
+      was.toldFor = asked
       told.push({ type: "waits", shell })
     }
   }
   for (const [id, was] of seen) {
     if (here.has(id)) continue
     seen.delete(id)
-    if (was.shell.lastUserInputAt) told.push({ type: "ended", shell: was.shell })
+    if (was.shell.lastUserInputAt || was.since) told.push({ type: "ended", shell: was.shell })
   }
   return told
 }
@@ -502,11 +507,13 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const open = (user, message, what, start) => start()
     .then((id) => opened(user, message, what, id))
     .catch((error) => bot.send(`⚠️ ${escape(error.message)}`, { chat: user.chat }).catch(() => {}))
+  const NO_PROJECTS = "There are no projects yet. Add one on the Projects page of Pinokio."
+  const projectRows = (list, prefix) => list.slice(0, 50).map((project) => [{ text: cut(project.name, 60), callback_data: `${prefix}:${project.id}` }])
   bot.command("new", "start a session in a project", (words, user) => {
     const { chat } = user
     const list = projects(user)
-    if (!list.length) return bot.send(full(user) ? "There are no projects yet. Add one on the Projects page of Pinokio." : "There is no project where you can start a session. The owner of this Pinokio decides that on its People page.", { chat })
-    return bot.send("Start a session in which project?", { chat, buttons: list.slice(0, 50).map((project) => [{ text: cut(project.name, 60), callback_data: `n:p:${project.id}` }]) })
+    if (!list.length) return bot.send(full(user) ? NO_PROJECTS : "There is no project where you can start a session. The owner of this Pinokio decides that on its People page.", { chat })
+    return bot.send("Start a session in which project?", { chat, buttons: projectRows(list, "n:p") })
   })
   bot.button("n", async (rest, user, pressed) => {
     const { chat } = user
@@ -534,6 +541,58 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     audit(user, `started ${kind.label} in ${project.name}`)
     open(user, message, `${escape(kind.label)} in <b>${escape(project.name)}</b>`, async () => terminals.start({ project, provider: kind.key === "term" ? "" : kind.key }))
     return "Starting"
+  })
+
+  // ---- apps -------------------------------------------------------------------------------------
+  // /make_app: a project, then the coding agent that writes its launcher in a folder of My Apps. It starts with
+  // its request, so the chat hears when it asks or is done before anybody typed.
+  const NO_APPS = "Only the owner and the admins of this Pinokio can make an app."
+  const makeApp = async (user, message, project, kind, name) => {
+    const what = `${escape(kind.label)} for the app of <b>${escape(project.name)}</b>`
+    try {
+      const id = await terminals.makeApp({ project, provider: kind.key, name })
+      audit(user, `started ${kind.label} to make an app of ${project.name}`)
+      await opened(user, message, what, id)
+      const shell = kernel.shell.get(id)
+      if (shell) seen.set(id, { shell, output: shell.monitor || "", changed: Date.now(), toldFor: 0, since: Date.now() })
+    } catch (error) {
+      // the name is taken, or none can be made from the name of the project
+      const again = [400, 409].includes(error.status)
+      if (again) bot.remember(user.chat, message, { kind: "app-name", project: project.id, provider: kind.key })
+      await bot.edit(message, `⚠️ ${escape(cut(error.message, 500))}${again ? " Reply to this message with another name for the app." : ""}`, { chat: user.chat }).catch(() => {})
+    }
+  }
+  const making = (project, kind) => `⏳ Starting ${escape(kind.label)} to make an app of <b>${escape(project.name)}</b>…`
+  const coders = () => (terminals ? terminals.providers() : [])
+  bot.command("make_app", "make an app of a project: a coding agent writes its launcher", (words, user) => {
+    const { chat } = user
+    if (!full(user)) return bot.send(NO_APPS, { chat })
+    const list = projects(user)
+    return list.length ? bot.send("Make an app of which project?", { chat, buttons: projectRows(list, "m:p") }) : bot.send(NO_PROJECTS, { chat })
+  })
+  bot.button("m", async (rest, user, pressed) => {
+    if (!full(user)) return NO_APPS
+    const { chat } = user
+    const [key, id] = rest.split(":")
+    const project = projects(user).find((item) => item.id === id)
+    if (!project) return "This project is not in Pinokio any more."
+    const message = pressed.message.message_id
+    if (key === "p") {
+      await bot.edit(message, `Which coding agent makes the app of <b>${escape(project.name)}</b>? It writes a launcher in a folder of My Apps. The project stays where it is.`, { chat, buttons: [coders().map((kind) => ({ text: kind.label, callback_data: `m:${kind.key}:${id}` }))] })
+      return ""
+    }
+    const kind = coders().find((item) => item.key === key)
+    if (!kind) return "This is not offered any more."
+    await bot.edit(message, making(project, kind), { chat })
+    makeApp(user, message, project, kind) // not waited for, as open()
+    return "Starting"
+  })
+  bot.reply("app-name", async (target, text, user) => {
+    if (!full(user)) throw new Error(NO_APPS)
+    const project = projects(user).find((item) => item.id === target.project)
+    const kind = coders().find((item) => item.key === target.provider)
+    if (!project || !kind) throw new Error("This project is not in Pinokio any more.")
+    makeApp(user, await bot.send(making(project, kind), { chat: user.chat }), project, kind, text)
   })
 
   // ---- previous sessions ------------------------------------------------------------------------
