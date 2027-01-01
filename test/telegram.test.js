@@ -140,8 +140,10 @@ function sessions(t) {
   const inside = new Map()
   const written = new Map() // uri of a session -> { id, text }: its last answer
   const resumed = []
+  const empty = new Set() // ids of terminals with only an empty prompt
   const terminals = {
     previous: async () => past,
+    idle: async (list) => list.filter((item) => empty.has(item.id)),
     agents: async () => new Map(inside),
     answer: async (uri) => written.get(uri) || null,
     resume: async (item) => {
@@ -161,7 +163,7 @@ function sessions(t) {
   }
   const features = telegramSessions(all.bot, { kernel: all.kernel, agents, terminals, every: () => null })
   const tell = (event) => { for (const watch of agents.watchers) watch(agents.live.get('s1'), event) }
-  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, written, resumed, shell, rows, look: features.look, tell }
+  return { ...all, agents, answers, prompts, emitted, created, starts, past, inside, empty, written, resumed, shell, rows, look: features.look, tell }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -324,6 +326,32 @@ test('End session asks first, then ends the terminal, and everybody who hears of
   for (const chat of [OWNER, ADA]) assert.match(to(chat).at(-1).text, /^⏹ <b>\[1\] shop-terminal .*<\/b> ended\.$/)
   await bot.handle(presses('te:1:1', ADA)) // pressed twice
   assert.equal(calls.at(-1).body.text, 'This terminal has ended.')
+})
+
+test('/end_idle lists the terminals that do nothing, and ends only those that still do nothing after a second press', async (t) => {
+  const { bot, sent, calls, kernel, shells, inside, empty, people } = several(t)
+  const quiet = Date.now() - 10_000
+  for (const shell of shells) shell.lastDataAt = quiet
+  assert.equal((await bot.handle(says(OWNER, '/end_idle')), sent().at(-1).body.text), 'No session is idle now.')
+
+  empty.add(shells[0].id) // an empty prompt
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude' }) // a coding agent that waits
+  shells[2].lastDataAt = Date.now() // output now: not idle, a server that is quiet is not idle either
+  await bot.handle(says(OWNER, '/end_idle'))
+  assert.match(sent().at(-1).body.text, /^End these 2 idle sessions\? All that runs in them stops\.\n• \[1\] shop-terminal .*\n• \[2\] bank-terminal .*$/)
+  assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard[0].map((button) => button.callback_data), ['ei:1', 'ei:0'])
+  await bot.handle(presses('ei:0'))
+  assert.equal(kernel.shell.shells.length, 3)
+  await bot.handle(presses('ei:1')) // the list went with Cancel
+  assert.match(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, /^This list is old\./)
+  assert.equal(kernel.shell.shells.length, 3)
+
+  await bot.handle(says(OWNER, '/end_idle'))
+  shells[1].lastDataAt = Date.now() // the agent works again before the second press
+  await bot.handle(presses('ei:1'))
+  assert.deepEqual(kernel.shell.shells, [shells[1], shells[2]])
+  assert.equal(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, 'Ended 1 of 2 idle sessions. The others work again or have ended.')
+  assert.match(people.recent(1)[0].what, /^ended 1 idle terminals, on Telegram$/)
 })
 
 test('/new starts a coding agent in a terminal of a project and watches it, or an AI Agent session', async (t) => {

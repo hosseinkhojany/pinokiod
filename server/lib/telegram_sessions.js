@@ -10,6 +10,8 @@
 //                            terminal is gone
 //   /sessions                what runs, each with Resume: that session is active in the chat until /unwatch
 //                            or until another one is. It is streamed, and what the user writes goes to it
+//   /end_idle                the terminals that do nothing (an empty prompt, or a coding agent that waits for
+//                            input), listed; End ends them after a second press
 //   /previous_sessions       what ran before, by project, each with Resume: as the list on the page of a
 //                            project (shell-sessions.js). For the owner and admins, as there
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
@@ -313,6 +315,46 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     kernel.shell.kill({ id: shell.id })
     audit(user, `ended the terminal ${titleOf(shell)}`)
     await bot.edit(message, `Ending ${name}…`, { chat })
+    return "Ending"
+  })
+  // The terminals that do nothing: only an empty prompt, or a coding agent that waits for input. A server or a
+  // build is not idle, also when it is quiet. Only those that the user may end, as End session
+  const idle = async (user) => {
+    const now = Date.now()
+    const quiet = shells().filter((shell) => !shell.done && now - (shell.lastDataAt || shell.start_time || now) >= QUIET && may(user, { kind: "terminal", id: shell.id }, true))
+    if (!quiet.length || !terminals) return []
+    const [empty, inside] = await Promise.all([terminals.idle(quiet).catch(() => []), terminals.agents().catch(() => new Map())])
+    return quiet.filter((shell) => inside.has(shell.id) || empty.includes(shell))
+  }
+  // /end_idle shows which sessions it would end; the button ends those, if they are still idle. The list is kept
+  // here and not in the button: its data has room for 64 bytes
+  const pending = new Map() // chat -> ids of the terminals that were shown
+  bot.command("end_idle", "end all sessions that wait and do nothing", async (words, user) => {
+    const { chat } = user
+    const list = await idle(user)
+    pending.delete(chat)
+    if (!list.length) return bot.send("No session is idle now.", { chat })
+    pending.set(chat, list.map((shell) => shell.id))
+    const names = list.map((shell) => `• ${escape(cut(terminalName(shell), 100))}`).join("\n")
+    return bot.send(`End these ${list.length} idle sessions? All that runs in them stops.\n${names}`, { chat, buttons: [[{ text: `End ${list.length}`, callback_data: "ei:1" }, { text: "Cancel", callback_data: "ei:0" }]] })
+  })
+  bot.button("ei", async (yes, user, pressed) => {
+    const { chat } = user
+    const message = pressed.message.message_id
+    const ids = pending.get(chat)
+    pending.delete(chat)
+    if (yes !== "1") {
+      await bot.edit(message, "These sessions go on.", { chat })
+      return ""
+    }
+    if (!ids) {
+      await bot.edit(message, "This list is old. Send /end_idle again.", { chat })
+      return ""
+    }
+    const still = (await idle(user)).filter((shell) => ids.includes(shell.id))
+    for (const shell of still) kernel.shell.kill({ id: shell.id })
+    if (still.length) audit(user, `ended ${still.length} idle terminals`)
+    await bot.edit(message, `Ended ${still.length} of ${ids.length} idle sessions.${still.length < ids.length ? " The others work again or have ended." : ""}`, { chat })
     return "Ending"
   })
   bot.reply("terminal", async (target, text, user, files) => {

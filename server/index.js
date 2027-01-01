@@ -113,7 +113,7 @@ const AppSearchService = require("./lib/app_search")
 const AppPreferencesService = require("./lib/app_preferences")
 const ResourceUsageService = require("../kernel/resource_usage")
 const { agentSessions, lastAnswer } = require("./lib/shell_agent_sessions")
-const { stopIdleTerminals } = require("./lib/idle_terminals")
+const { stopIdleTerminals, idleTerminals } = require("./lib/idle_terminals")
 
 function normalize(str) {
   if (!str) return '';
@@ -12758,7 +12758,9 @@ class Server {
       // The coding agents in the terminals that run: id of the terminal -> { uri, name }
       agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler),
       // The whole last answer of a coding agent, as text: the screen shows only its last lines
-      answer: (uri) => lastAnswer(uri)
+      answer: (uri) => lastAnswer(uri),
+      // Of these terminals, those with only an empty prompt in them (idle_terminals.js, whatever the time)
+      idle: (list) => idleTerminals(list, this.resourceUsage.processSampler, Date.now(), 0)
     }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,
