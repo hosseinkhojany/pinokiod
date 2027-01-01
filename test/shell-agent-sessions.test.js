@@ -60,7 +60,19 @@ test('the last answer is the text after the last tool result, with all of it', a
     said('a3', { type: 'thinking', thinking: 'hm' }), said('a4', '# Done\n\nIt works.', 'Second part.'),
     { ...said('x1', 'A sub-agent talks.'), isSidechain: true }, { type: 'system', content: 'stop hook' },
   ], 'not json\n')
-  assert.deepEqual(await lastAnswer('claude:abc', root), { id: 'a4', text: '# Done\n\nIt works.\n\nSecond part.' })
+  assert.deepEqual(await lastAnswer('claude:abc', root), { id: 'a4', text: '# Done\n\nIt works.\n\nSecond part.', question: 'second' })
+})
+
+test('the question of an answer is the last prompt of a person, also far back in a long turn', async (t) => {
+  const question = async (...entries) => (await lastAnswer('claude:abc', transcript(t, 'abc', entries))).question
+  const human = (content) => ({ type: 'user', origin: { kind: 'human' }, message: { content } })
+  const result = (size) => ({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(size) }] } })
+  assert.equal(await question(human([{ type: 'image' }, { type: 'text', text: 'What is this?' }]), said('a', 'A cat.')), 'What is this?')
+  assert.equal(await question(human('<system-reminder>\nnote\n</system-reminder>\nGo on'), said('a', 'Ok.')), 'Go on')
+  assert.equal(await question(human('<command-message>x</command-message>\n<command-name>/review</command-name>\n<command-args>the login</command-args>'), { ...asked('The text of the skill'), isMeta: true }, said('a', 'Ok.')), '/review the login')
+  assert.equal(await question(human('Build it'), { ...asked('<task-notification>done</task-notification>'), origin: { kind: 'task-notification' } }, said('a', 'Built.')), 'Build it')
+  assert.equal(await question(asked('Older version'), asked('<local-command-stdout>x</local-command-stdout>'), asked('[Request interrupted by user]'), said('a', 'Ok.')), 'Older version')
+  assert.equal(await question(human('Long work'), result(3 * 1024 * 1024), said('a', 'Done.')), 'Long work')
 })
 
 test('there is no answer while a turn works, for another agent, or for a session without a file', async (t) => {

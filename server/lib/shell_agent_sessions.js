@@ -51,9 +51,23 @@ async function agentSessions(shells, sampler, dir = path.join(os.homedir(), ".cl
 }
 
 const TAIL = 1024 * 1024 // a transcript grows to many MB; the end of it holds the last answer
+const FAR = 16 * TAIL // how far back the prompt of a long turn is looked for
+
+// What a person asked in an entry of a transcript, or "": tool results, notes of Claude Code and its own commands are
+// user entries too. A slash command gives "/name arguments".
+function promptOf({ message, origin, isMeta }) {
+  const content = message && message.content
+  const text = (Array.isArray(content) ? content.filter((block) => block && block.type === "text").map((block) => block.text).join("\n") : String(content || ""))
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim()
+  // older versions of Claude Code write no origin
+  if (origin ? origin.kind !== "human" : isMeta || /^(<(?!command-)|\[Request interrupted)/.test(text)) return ""
+  const [, command] = /<command-name>([^<]*)/.exec(text) || []
+  return command ? `${command} ${(/<command-args>([^<]*)/.exec(text) || [])[1] || ""}`.trim() : text
+}
 
 // What Claude Code answered at the end of its last turn, from its transcript ~/.claude/projects/<folder>/<sessionId>.jsonl:
-// the text after its last tool result or prompt. Gives { id, text }, or null when there is none (it works, or waits for a reply).
+// the text after its last tool result or prompt. Gives { id, text, question }, or null when there is none (it works, or waits for a reply).
+// question is the last prompt of a person, "" when it is too far back.
 //
 // shortcut: the folder is found by looking in each folder of ~/.claude/projects for the file; keep a map if there are many.
 async function lastAnswer(uri, root = path.join(os.homedir(), ".claude", "projects")) {
@@ -65,25 +79,37 @@ async function lastAnswer(uri, root = path.join(os.homedir(), ".claude", "projec
     if (await fs.promises.access(candidate).then(() => true, () => false)) file = candidate
   }
   if (!file) return null
+  const { size } = await fs.promises.stat(file)
+  for (let length = TAIL; ; length *= 4) {
+    const answer = answerIn(await endOf(file, Math.min(size, length), size))
+    if (!answer || answer.question || length >= size || length >= FAR) return answer
+  }
+}
+
+// The lines in the last part of a file
+async function endOf(file, length, size) {
   const handle = await fs.promises.open(file, "r")
-  let lines
   try {
-    const { size } = await handle.stat()
-    const length = Math.min(size, TAIL)
     const buffer = Buffer.alloc(length)
     await handle.read(buffer, 0, length, size - length)
-    lines = buffer.toString("utf8").split("\n").slice(size > TAIL ? 1 : 0) // the first line can be cut
+    return buffer.toString("utf8").split("\n").slice(size > length ? 1 : 0) // the first line can be cut
   } finally {
     await handle.close()
   }
+}
+
+function answerIn(lines) {
   let id = ""
+  let question = ""
   let texts = []
   for (const line of lines) {
     let entry
     try { entry = JSON.parse(line) } catch (_) { continue }
     if (!entry || entry.isSidechain) continue // a sub-agent has its own turns
-    if (entry.type === "user") texts = []
-    else if (entry.type === "assistant" && entry.message && Array.isArray(entry.message.content)) {
+    if (entry.type === "user") {
+      texts = []
+      question = promptOf(entry) || question
+    } else if (entry.type === "assistant" && entry.message && Array.isArray(entry.message.content)) {
       for (const block of entry.message.content) {
         if (block && block.type === "text" && block.text && block.text.trim()) {
           texts.push(block.text.trim())
@@ -92,7 +118,7 @@ async function lastAnswer(uri, root = path.join(os.homedir(), ".claude", "projec
       }
     }
   }
-  return texts.length ? { id, text: texts.join("\n\n") } : null
+  return texts.length ? { id, text: texts.join("\n\n"), question } : null
 }
 
 module.exports = { agentSessions, lastAnswer }

@@ -269,9 +269,14 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   const screens = () => sent().filter((call) => /waits\./.test(call.body.text)).length
   const before = screens()
   inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', done: true })
-  written.set('claude:s9', { id: 'u3', text: 'All done' })
+  written.set('claude:s9', { id: 'u3', text: 'All done', question: `Is <this>\n\n  right? ${'long '.repeat(100)}` })
   await turn(60_000)
   assert.deepEqual([calls.filter((call) => call.method === 'sendDocument').length, screens()], [3, before])
+  // with the start of the question it answers
+  const { caption } = calls.filter((call) => call.method === 'sendDocument').at(-1).body
+  assert.match(caption, /Fix login.*<\/b>\n<blockquote>Is &lt;this&gt; right\? long [^<]*…<\/blockquote>$/)
+  assert.ok(caption.length < 400)
+  assert.equal(calls.filter((call) => call.method === 'sendDocument')[0].body.caption.includes('blockquote'), false) // it is not known
   // the file can't be sent: the screen comes after all
   bot.document = async () => { throw new Error('offline') }
   written.set('claude:s9', { id: 'u4', text: 'Done again' })

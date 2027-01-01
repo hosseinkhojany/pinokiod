@@ -34,6 +34,7 @@ const IDLE = 30_000 // /end_idle: a session that did nothing for this long is id
 const SCREEN_LINES = 25
 const SCREEN_CHARS = 3500 // a message has at most 4096
 const PAGE = 8 // previous sessions in one message
+const QUESTION = 300 // characters of the question above an answer; a caption has room for 1024
 const KEYS = { 1: "1", 2: "2", 3: "3", 4: "4", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b" }
 const KEY_NAMES = { 1: "1", 2: "2", 3: "3", 4: "4", up: "↑", down: "↓", enter: "Enter", esc: "Esc" }
 const KEY_ROWS = [["1", "2", "3", "4"], ["up", "down", "enter", "esc"]]
@@ -396,9 +397,10 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     if (news.length) await running() // for the names, and who is done
     for (const { type: what, shell } of news) {
       const answer = what === "waits" ? await answerOf(shell) : null
+      const quote = answer && answer.question ? `\n<blockquote>${escape(cut(answer.question.replace(/\s+/g, " "), QUESTION))}</blockquote>` : ""
       for (const user of hearersOf("terminal", shell.id)) {
         // before the screen, so that the keys stay at the end of the chat
-        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
+        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${quote}`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
         if (filed && resting.has(shell.id)) continue // the file says it all; a question needs the screen and its keys
         if (what === "waits") await bot.send(`⏸ <b>${escape(terminalName(shell))}</b> waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b> ended.`, { chat: user.chat }).catch(() => {})
