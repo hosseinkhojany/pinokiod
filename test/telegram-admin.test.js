@@ -7,6 +7,7 @@ const path = require('node:path')
 const test = require('node:test')
 const Store = require('../kernel/store')
 const People = require('../server/lib/people')
+const Projects = require('../server/lib/projects')
 const Telegram = require('../server/lib/telegram')
 const telegramAdmin = require('../server/lib/telegram_admin')
 
@@ -167,6 +168,55 @@ test('/clone shows the progress, then offers a session; /open adds a folder; a b
   assert.match(sent().at(-1).text, /<b>my app<\/b> is a project now/)
   await says(OWNER, '/open /nope')
   assert.match(sent().at(-1).text, /⚠️ Folder not found: \/nope/)
+})
+
+test('/open without a folder walks through the folders, and opens the one that is chosen', async (t) => {
+  const { bot, store, people, projects, calls, sent, edits, keys, says, presses } = setup(t)
+  const home = path.join(store.root, 'home')
+  for (let n = 1; n <= 12; n += 1) fs.mkdirSync(path.join(home, `app ${n}`), { recursive: true })
+  fs.mkdirSync(path.join(home, 'app 12', 'a & b'))
+  fs.writeFileSync(path.join(home, 'notes.txt'), '')
+  const real = new Projects({ kernel: { store }, home })
+  Object.assign(projects, { browse: (folder) => real.browse(folder), open: (folder) => real.open(folder) })
+  const data = (body, text) => keys(body).find((button) => button.text === text).callback_data
+  const names = (body) => keys(body).map((button) => button.text)
+
+  await says(OWNER, '/open')
+  const first = sent().at(-1)
+  assert.match(first.text, /Folders 1 to 10 of 12/)
+  assert.deepEqual(names(first), ['✅ Open this folder', ...Array.from({ length: 10 }, (_, n) => `📁 app ${n + 1}`), 'Next ▸', '⬆ Up'])
+  await presses(data(first, 'Next ▸'))
+  const second = edits().at(-1)
+  assert.deepEqual(names(second), ['✅ Open this folder', '📁 app 11', '📁 app 12', '◂ Previous', '⬆ Up'])
+
+  // a button of the list before, as after a double press, does nothing
+  const before = edits().length
+  await presses(data(first, '📁 app 1'))
+  assert.match(calls.at(-1).body.text, /This list is old/)
+  assert.equal(edits().length, before)
+
+  await presses(data(second, '📁 app 12'))
+  await presses(data(edits().at(-1), '📁 a & b'))
+  const inside = edits().at(-1)
+  assert.match(inside.text, /a &amp; b<\/code>\nThere are no folders in it/)
+  await presses(data(inside, '⬆ Up'))
+  assert.deepEqual(names(edits().at(-1)), ['✅ Open this folder', '📁 a & b', '⬆ Up'])
+
+  // a folder that is gone says so, and the list stays usable
+  fs.rmdirSync(path.join(home, 'app 12', 'a & b'))
+  const list = edits().at(-1)
+  await presses(data(list, '📁 a & b'))
+  assert.match(calls.at(-1).body.text, /^Folder not found/)
+  const eve = people.add({ name: 'Eve', role: 'admin' })
+  bot.keep(eve.token, { chat_id: EVE, chat_name: 'Eve' })
+  await presses(data(list, '✅ Open this folder'), EVE)
+  assert.match(calls.at(-1).body.text, /Only the owner/)
+  assert.equal(store.get('projects').length, 1)
+  await presses(data(list, '✅ Open this folder'))
+  const project = store.get('projects').at(-1)
+  assert.equal(project.name, 'app 12')
+  assert.match(edits().at(-1).text, /<b>app 12<\/b> is a project now/)
+  assert.equal(keys(edits().at(-1))[0].callback_data, `n:p:${project.id}`)
 })
 
 test('a GitHub login shows its code, and says when it is done or why it failed', async (t) => {

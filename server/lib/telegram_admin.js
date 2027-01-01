@@ -4,7 +4,7 @@
 //   /people        the list; each person has buttons for the role, the projects and apps they may use, their
 //                  access code, a link that connects their Telegram, and Remove. "Add person" asks for a name
 //   /clone url     clones a Git repository into ~/pinokio-projects and adds it as a project, with its progress
-//   /open folder   adds a folder of this computer as a project
+//   /open folder   adds a folder of this computer as a project; without a folder, buttons walk through the folders
 //   /login         GitHub and Hugging Face: shows the code to type on their page and tells when it is done
 //   /idle_time N   the minutes without output after which an idle terminal stops by itself (idle_terminals.js)
 //
@@ -18,6 +18,7 @@ const POLL = 3000
 const LOGIN_LIFE = 15 * 60_000
 const CLONE_POLL = 2000
 const LIST = 40 // buttons in a list; Telegram takes 100 in a message
+const FOLDERS = 10 // folders of /open in one message
 const NOT_OWNER = "Only the owner of this Pinokio can do this."
 
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value)
@@ -175,12 +176,45 @@ function telegramAdmin(bot, { kernel, projects }) {
     const minutes = idleMinutes(kernel)
     return bot.send(minutes ? `A terminal with only an empty prompt or a coding agent stops after ${minutes} minutes without output.` : "Idle terminals do not stop by themselves.", { chat: user.chat })
   })
-  command("open", "add a folder of this computer as a project: /open FOLDER", async (words, user) => {
-    const folder = words.trim().replace(/^(["'])(.*)\1$/, "$2")
-    if (!folder) return bot.send("Which folder? <code>/open C:\\Users\\you\\project</code>", { chat: user.chat })
+  const openProject = async (user, pressed, folder) => {
     const project = await projects.open(folder)
     audit(`opened project ${project.name}`)
-    return bot.send(`✅ <b>${escape(project.name)}</b> is a project now.`, { chat: user.chat, buttons: [start(project)] })
+    return show(user, pressed, `✅ <b>${escape(project.name)}</b> is a project now.`, [start(project)])
+  }
+  // The folder that /open shows. It is kept here, as a path can be longer than the 64 bytes of a button. Each
+  // list has its own number, also after a restart, so a button of an older list never opens another folder
+  let shown = { step: Date.now() }
+  const browse = async (user, pressed, folder, from = 0) => {
+    const { path: here, parent, items } = await projects.browse(folder)
+    const folders = items.filter((item) => item.folder)
+    const step = shown.step + 1
+    const key = (text, what) => ({ text, callback_data: `of:${step}:${what}` })
+    const turn = [
+      from > 0 && key("◂ Previous", `p:${from - FOLDERS}`),
+      folders.length > from + FOLDERS && key("Next ▸", `p:${from + FOLDERS}`),
+    ].filter(Boolean)
+    const count = folders.length > FOLDERS ? `\nFolders ${from + 1} to ${Math.min(from + FOLDERS, folders.length)} of ${folders.length}` : folders.length ? "" : "\nThere are no folders in it."
+    await show(user, pressed, `📂 <code>${escape(here)}</code>${count}\n\nChoose a folder, or send its path: <code>/open PATH</code>`, [
+      ...(parent ? [[key("✅ Open this folder", "o")]] : []), // not a whole disk
+      ...folders.slice(from, from + FOLDERS).map(({ name }, index) => [key(`📁 ${cut(name, 60)}`, `f:${from + index}`)]),
+      ...(turn.length ? [turn] : []),
+      ...(parent ? [[key("⬆ Up", "u")]] : []),
+    ])
+    shown = { step, here, parent, folders }
+  }
+  command("open", "add a folder of this computer as a project: choose it, or /open FOLDER", (words, user) => {
+    const folder = words.trim().replace(/^(["'])(.*)\1$/, "$2")
+    return folder ? openProject(user, null, folder) : browse(user)
+  })
+  button("of", async (rest, user, pressed) => {
+    const [step, what, arg] = rest.split(":")
+    const { here, parent, folders } = shown
+    if (Number(step) !== shown.step || !here) return "This list is old. Use the newest one, or send /open again."
+    if (what === "o") await openProject(user, pressed, here)
+    else if (what === "u") await browse(user, pressed, parent)
+    else if (what === "p") await browse(user, pressed, here, Number(arg))
+    else await browse(user, pressed, folders[Number(arg)].path)
+    return ""
   })
 
   // ---- logins ----------------------------------------------------------------------------------
