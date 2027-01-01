@@ -47,6 +47,12 @@ test('the minutes are the setting idle_minutes, 30 when it is not set or wrong, 
   }
 })
 
+test('a terminal that Telegram or a page started has no terminal_id, but is a terminal of a person too', async () => {
+  const processes = sampler([proc(10, 1, 'cmd.exe'), proc(11, 1, 'cmd.exe'), proc(12, 1, 'cmd.exe'), proc(13, 1, 'cmd.exe')])
+  const made = (id, pid) => shell(id, pid, { terminal_id: null })
+  assert.deepEqual(await ids([made('shell/terminals-claude-abc?session=abc', 10), made('shell/workspace-p1-terminal?session=s1', 11), made('shell/workspace-p1?session=s1', 12), made('41262d50-e8e3', 13)], processes), ['shell/terminals-claude-abc?session=abc', 'shell/workspace-p1-terminal?session=s1'])
+})
+
 test('a terminal with recent output, a script shell, an ended shell and a plain pid are kept', async () => {
   const processes = sampler([proc(10, 1, 'cmd.exe'), proc(11, 1, 'cmd.exe'), proc(12, 1, 'cmd.exe'), proc(13, 1, 'cmd.exe')])
   const kept = [

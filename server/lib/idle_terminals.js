@@ -17,10 +17,12 @@ const EVERY = 60_000 // the sampler is asked only when a terminal is quiet for t
 const EMPTY = /^(cmd|powershell|pwsh|bash|sh|zsh|fish|conhost|openconsole)(\.exe)?$/i
 const AGENT = /^(claude|codex|gemini)(\.exe)?$/i
 const MINUTES = 30
+// The terminals of a person: with a terminal_id, or as the pages and Telegram start them (shell/terminals-<agent>-<session>, shell/workspace-<project>-terminal)
+const PERSONAL = /^shell\/(terminals-|workspace-[^?]*-terminal)/
 
 async function idleTerminals(shells, sampler, now = Date.now(), limit = LIMIT) {
-  // terminal_id: only a terminal of a person, not a shell that a script of an app runs (kernel/shell.js)
-  const idle = (shells || []).filter((shell) => shell && !shell.done && shell.terminal_id && shell.ptyProcess && shell.ptyProcess.pid
+  // only a terminal of a person, not a shell that a script of an app runs (kernel/shell.js)
+  const idle = (shells || []).filter((shell) => shell && !shell.done && (shell.terminal_id || PERSONAL.test(String(shell.id))) && shell.ptyProcess && shell.ptyProcess.pid
     && now - (shell.lastDataAt || shell.start_time || now) > limit)
   if (!idle.length) return []
   const snapshot = await sampler.getSnapshot()
