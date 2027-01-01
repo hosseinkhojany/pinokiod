@@ -94,7 +94,7 @@ module.exports = function registerProjectRoutes(app, { kernel, apps, audit = () 
       // a branch can be open in one folder only
       const taken = [main, ...items].map((item) => item.branch)
       const branches = (folder.branches || []).filter((name) => !taken.includes(name))
-      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, branches }, workspace: null, place: main, workspaces: items })
+      res.render("project", { ...getPageContext(req), person: req.person || null, project: { ...folder, branches }, workspace: null, place: main, workspaces: items, makeApp: req.person || folder.missing ? "" : Projects.makeAppUrl(project) })
     } catch (error) {
       next(error)
     }

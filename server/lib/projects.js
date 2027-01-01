@@ -90,6 +90,31 @@ async function resolveFolder(input) {
   return real
 }
 
+// The address that opens the Create app dialog, filled in to make a launcher for the project: an app
+// of My Apps that starts the code where it is. The agent the user picks there writes it.
+function makeAppUrl({ name, path: folder }) {
+  const prompt = `Make a Pinokio app launcher for the project that is already on this computer, in this folder:
+${folder}
+
+Read its README and its manifests first. If it has Pinokio scripts of its own, follow them.
+
+Where things go:
+- Write the launcher files in the current folder only. Clone or copy nothing, and make no "app" folder: each shell.run gets the absolute path of the project as its "path".
+- Do not edit, move, delete or commit files of the project. Only its own install and build may add files there, such as node_modules. A Python environment goes into the current folder, by its absolute path.
+
+The scripts:
+- start.js starts the server on a free port and on 127.0.0.1, and sets the local variable "url" to the address of its page. Without "url", other devices cannot open the app.
+- The page is also opened under other host names, through Remote or a public link. So start the production build when there is one: development servers such as Vite refuse unknown host names. If there is only a development server, allow other hosts with an option or an environment variable.
+- start.js has requires: [{ name: "cloudflared" }], for the public link. Leave PINOKIO_SHARE_CLOUDFLARE off: I turn it on myself.
+- update.js installs the dependencies again and does not run git pull.
+- reset.js deletes only what install.js made, never source files, data or .env.
+
+Ask me when a secret, a database or another service is missing. At the end, test install, start, the page and stop.`
+  // the dialog proposes a name itself when none is left
+  const id = name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80).replace(/^[-.]+|[-.]+$/g, "")
+  return `?${new URLSearchParams({ universal: "1", type: "create_app", name: id, prompt })}`
+}
+
 class Projects {
   constructor({ kernel, home = os.homedir() }) {
     this.kernel = kernel
@@ -305,4 +330,5 @@ module.exports = Projects
 module.exports.parseCloneUrl = parseCloneUrl
 module.exports.withoutLogin = withoutLogin
 module.exports.fail = fail
+module.exports.makeAppUrl = makeAppUrl
 module.exports.text = text

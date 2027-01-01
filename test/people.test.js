@@ -247,6 +247,9 @@ test('the pages offer what the role can use', async (t) => {
   assert.equal(own.querySelector('.task-list-link, a[href^="/shell/"]').getAttribute('href').split('?')[0], `/shell/workspace-${open.id}`)
   assert.match(own.querySelector('header').textContent, /<b>Vi<\/b>/)
   const project = (await ask(`/projects/${shop.id}`, { as: viewer })).page()
+  // the Create dialog is not theirs, and a workspace is not made an app
+  const makeApp = async (url, as) => /Make an app/.test((await ask(url, { as })).text)
+  assert.deepEqual([await makeApp(`/projects/${shop.id}`), await makeApp(`/projects/${shop.id}`, dev), await makeApp(`/projects/${shop.id}`, viewer), await makeApp(at)], [true, false, false, false])
   assert.deepEqual(['[data-project-remove]', 'iframe.project-files'].map((selector) => has(project, selector)), [false, false])
   assert.equal(has((await ask('/projects', { as: dev })).page(), '[data-project-dialog]'), false)
 })

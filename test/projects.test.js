@@ -8,6 +8,7 @@ const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 const express = require('express')
+const { JSDOM } = require('jsdom')
 
 void Headers // loads fetch now: go-get-folder-size (kernel/util) replaces the global clock fetch takes when it loads
 const Git = require('../kernel/git')
@@ -356,6 +357,26 @@ test('the routes open, clone, follow, cancel and remove', async (t) => {
   assert.equal((await post(`/projects/${project.id}/remove`)).ok, true)
   assert.equal((await fetch(`${url}/projects/${project.id}`)).status, 404)
   assert.ok(fs.existsSync(folder))
+})
+
+test('the page of a project offers to make an app of it, without touching the folder', async (t) => {
+  const { root, kernel, projects } = setup(t)
+  const folder = make(path.join(root, "Ann's shop & co"), { 'package.json': '{}' })
+  const project = await projects.open(folder)
+  const url = await pages(t, kernel, projects)
+  const link = async () => {
+    const page = new JSDOM(await (await fetch(`${url}/projects/${project.id}`)).text()).window.document
+    return [...page.querySelectorAll('a.task-button')].find((node) => node.textContent.trim() === 'Make an app')
+  }
+  // what common.js reads to fill in the Create dialog
+  const params = new URLSearchParams((await link()).getAttribute('href'))
+  assert.deepEqual([params.has('universal'), params.get('type'), params.get('name')], [true, 'create_app', 'Ann-s-shop-co'])
+  assert.ok(params.get('prompt').split('\n').includes(folder))
+  assert.deepEqual(fs.readdirSync(folder), ['package.json'])
+  // a name with no letter that a folder name can have: the dialog proposes one
+  assert.equal(new URLSearchParams(Projects.makeAppUrl({ name: '\u0641\u0631\u0648\u0634', path: folder })).get('name'), '')
+  fs.rmSync(folder, { recursive: true })
+  assert.equal(await link(), undefined)
 })
 
 test('other websites can neither read nor change projects', async (t) => {

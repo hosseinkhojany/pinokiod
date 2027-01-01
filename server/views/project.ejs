@@ -94,6 +94,15 @@
           <p class="task-detail-meta" role="status" data-project-done hidden></p>
         </section>
         <% } %>
+        <% if (locals.makeApp) { %>
+        <section class="task-section">
+          <div class="task-section-head">
+            <h2 class="task-section-title">Pinokio app</h2>
+            <a class="task-button" href="<%= makeApp %>"><i class="fa-solid fa-rocket" aria-hidden="true"></i> Make an app</a>
+          </div>
+          <p class="task-detail-meta">Start and stop this project in My Apps, and open it from other devices. A coding agent writes the launcher in a folder of its own.</p>
+        </section>
+        <% } %>
         <section class="task-section">
           <div class="task-section-head"><h2 class="task-section-title">Details</h2></div>
           <% if (project.kinds.length || project.launcher) { %>
