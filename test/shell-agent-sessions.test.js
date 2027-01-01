@@ -20,7 +20,7 @@ function folder(t, sessions) {
 
 test('a session below a terminal is the session of that terminal, and its name', async (t) => {
   const dir = folder(t, [
-    { pid: 30, sessionId: 'a', name: 'Fix the login', startedAt: 1, status: 'idle' },
+    { pid: 30, sessionId: 'a', name: 'Fix the login', startedAt: 1, status: 'idle', statusUpdatedAt: 500 },
     { pid: 31, sessionId: 'b', name: ' ', startedAt: 1, status: 'busy' },
     { pid: 32, sessionId: 'c', name: 'Asks', startedAt: 1, status: 'waiting' },
     { pid: 99, sessionId: 'elsewhere', name: 'Not here', startedAt: 1 },
@@ -28,9 +28,9 @@ test('a session below a terminal is the session of that terminal, and its name',
   const processes = sampler([proc(10, 1), proc(20, 10), proc(30, 20), proc(11, 1), proc(31, 11), proc(12, 1), proc(32, 12), proc(99, 1)])
   const found = await agentSessions([shell('one', 10), shell('two', 11), shell('three', 12), shell('done', 10, { done: true })], processes, dir)
   assert.deepEqual([...found], [
-    ['one', { uri: 'claude:a', name: 'Fix the login', idle: true }],
-    ['two', { uri: 'claude:b', name: 'Claude', idle: false }],
-    ['three', { uri: 'claude:c', name: 'Asks', idle: true }], // a dialog is open: it waits for a person too
+    ['one', { uri: 'claude:a', name: 'Fix the login', idle: true, since: 500 }],
+    ['two', { uri: 'claude:b', name: 'Claude', idle: false, since: 0 }],
+    ['three', { uri: 'claude:c', name: 'Asks', idle: true, since: 0 }], // a dialog is open: it waits for a person too
   ])
 })
 

@@ -10,8 +10,8 @@
 //                            terminal is gone
 //   /sessions                what runs, each with Resume: that session is active in the chat until /unwatch
 //                            or until another one is. It is streamed, and what the user writes goes to it
-//   /end_idle                the terminals that do nothing (an empty prompt, or Claude Code that waits for its
-//                            next prompt), listed; End ends them after a second press
+//   /end_idle                the terminals that did nothing for the minutes of /idle_time (an empty prompt, or a
+//                            coding agent that waits), listed; End ends them after a second press
 //   /previous_sessions       what ran before, by project, each with Resume: as the list on the page of a
 //                            project (shell-sessions.js). For the owner and admins, as there
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
@@ -24,6 +24,7 @@
 const path = require("path")
 const escape = require("escape-html")
 const TerminalApi = require("../../kernel/api/terminal")
+const { idleMinutes } = require("./idle_terminals")
 
 const TICK = 2000
 const QUIET = 3000 // no new output for this long: it waits (a page calls a terminal idle after 3 s too)
@@ -317,15 +318,21 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     await bot.edit(message, `Ending ${name}…`, { chat })
     return "Ending"
   })
-  // The terminals that do nothing: Claude Code that waits for its next prompt (as it says itself), or a terminal
-  // with only an empty prompt or another coding agent, and no output for 3 seconds (idle_terminals.js).
-  // A server or a build is not idle, also when it is quiet. Only those that the user may end, as End session
+  // The terminals that do nothing for the minutes of /idle_time (the time after which Pinokio stops them by
+  // itself): Claude Code that waits for a person for so long (as it says itself), or a terminal with only an
+  // empty prompt or another coding agent and no output for so long (idle_terminals.js). A session that answered
+  // a minute ago is not idle. A server or a build is not idle, also when it is quiet. Only those that the user
+  // may end, as End session
   const idle = async (user) => {
     const now = Date.now()
+    const limit = idleMinutes(kernel) * 60_000
     const mine = shells().filter((shell) => !shell.done && may(user, { kind: "terminal", id: shell.id }, true))
     if (!mine.length || !terminals) return []
-    const [empty, inside] = await Promise.all([terminals.idle(mine).catch(() => []), terminals.agents().catch(() => new Map())])
-    return mine.filter((shell) => (inside.has(shell.id) ? inside.get(shell.id).idle : now - (shell.lastDataAt || shell.start_time || now) >= QUIET && empty.includes(shell)))
+    const [empty, inside] = await Promise.all([terminals.idle(mine, limit).catch(() => []), terminals.agents().catch(() => new Map())])
+    return mine.filter((shell) => {
+      const agent = inside.get(shell.id)
+      return agent ? agent.idle && now - agent.since >= limit : empty.includes(shell)
+    })
   }
   // /end_idle shows which sessions it would end; the button ends those, if they are still idle. The list is kept
   // here and not in the button: its data has room for 64 bytes

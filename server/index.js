@@ -12759,8 +12759,8 @@ class Server {
       agents: () => agentSessions(this.kernel.shell.shells, this.resourceUsage.processSampler),
       // The whole last answer of a coding agent, as text: the screen shows only its last lines
       answer: (uri) => lastAnswer(uri),
-      // Of these terminals, those with only an empty prompt in them (idle_terminals.js, whatever the time)
-      idle: (list) => idleTerminals(list, this.resourceUsage.processSampler, Date.now(), 0)
+      // Of these terminals, those without output for limit milliseconds, with only an empty prompt or a coding agent in them (idle_terminals.js)
+      idle: (list, limit) => idleTerminals(list, this.resourceUsage.processSampler, Date.now(), limit)
     }
     this.stopTelegram = registerTelegramRoutes(this.app, {
       kernel: this.kernel,

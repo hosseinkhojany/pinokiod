@@ -329,15 +329,14 @@ test('End session asks first, then ends the terminal, and everybody who hears of
 })
 
 test('/end_idle lists the terminals that do nothing, and ends only those that still do nothing after a second press', async (t) => {
-  const { bot, sent, calls, kernel, shells, inside, empty, people } = several(t)
-  const quiet = Date.now() - 10_000
-  for (const shell of shells) shell.lastDataAt = quiet
+  const { bot, sent, calls, kernel, shells, inside, empty, people, store } = several(t)
+  store.set('idle_minutes', 1)
+  const long = Date.now() - 90_000 // longer than the minute
   assert.equal((await bot.handle(says(OWNER, '/end_idle')), sent().at(-1).body.text), 'No session is idle now.')
 
   empty.add(shells[0].id) // an empty prompt
-  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true }) // Claude Code that waits: its screen changes, so its output says nothing
-  shells[1].lastDataAt = Date.now()
-  inside.set(shells[2].id, { uri: 'claude:def', name: 'Claude', idle: false }) // Claude Code that works is not idle, also when it is quiet
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true, since: long }) // Claude Code that waits for more than the minute
+  inside.set(shells[2].id, { uri: 'claude:def', name: 'Claude', idle: false, since: long }) // Claude Code that works is not idle, also when it is quiet
   await bot.handle(says(OWNER, '/end_idle'))
   assert.match(sent().at(-1).body.text, /^End these 2 idle sessions\? All that runs in them stops\.\n• \[1\] shop-terminal .*\n• \[2\] bank-terminal .*$/)
   assert.deepEqual(sent().at(-1).body.reply_markup.inline_keyboard[0].map((button) => button.callback_data), ['ei:1', 'ei:0'])
@@ -348,11 +347,18 @@ test('/end_idle lists the terminals that do nothing, and ends only those that st
   assert.equal(kernel.shell.shells.length, 3)
 
   await bot.handle(says(OWNER, '/end_idle'))
-  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: false }) // the agent works again before the second press
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: false, since: Date.now() }) // the agent works again before the second press
   await bot.handle(presses('ei:1'))
   assert.deepEqual(kernel.shell.shells, [shells[1], shells[2]])
   assert.equal(calls.filter((call) => call.method === 'editMessageText').at(-1).body.text, 'Ended 1 of 2 idle sessions. The others work again or have ended.')
   assert.match(people.recent(1)[0].what, /^ended 1 idle terminals, on Telegram$/)
+
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true, since: Date.now() - 10_000 }) // answered 10 seconds ago: not idle yet
+  await bot.handle(says(OWNER, '/end_idle'))
+  assert.equal(sent().at(-1).body.text, 'No session is idle now.')
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true, since: long })
+  await bot.handle(says(OWNER, '/end_idle'))
+  assert.match(sent().at(-1).body.text, /^End these 1 idle sessions\?/)
 })
 
 test('/new starts a coding agent in a terminal of a project and watches it, or an AI Agent session', async (t) => {
