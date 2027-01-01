@@ -756,6 +756,24 @@ test('the owner is told about all sessions, the others about those they use or w
   assert.deepEqual(edits().slice(-2), [[OWNER, '✅ '], [EVE, '✅ ']])
 })
 
+test('the answer of a coding agent that another person uses comes to the owner too, as a file', async (t) => {
+  const { bot, calls, shells, look, inside, written, list } = several(t)
+  const [shop] = shells
+  await list(ADA)
+  await bot.handle(presses('w:t:1', ADA))
+  inside.set(shop.id, { uri: 'claude:s9', name: 'Fix login', idle: true, done: true })
+  written.set('claude:s9', { id: 'u1', text: 'All done', question: 'Fix it' })
+  await look(1000)
+  await bot.handle(says(ADA, 'Fix it'))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const start = Date.now()
+  shop.monitor = 'work'
+  await look(start + 3000)
+  await look(start + 7000)
+  const files = calls.filter((call) => call.method === 'sendDocument').map((call) => Number(call.body.chat_id))
+  assert.deepEqual(files, [OWNER, ADA])
+})
+
 // ---- the active session, and previous ones ----------------------------------------------------------
 test('what is written without a number goes to the active session of that chat, also files and /clear', async (t) => {
   const { bot, sent, calls, emitted, prompts, shells, look, list, to, inside } = several(t)
