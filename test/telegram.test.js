@@ -330,12 +330,12 @@ test('End session asks first, then ends the terminal, and everybody who hears of
 
 test('/end_idle lists the terminals that do nothing, and ends only those that still do nothing after a second press', async (t) => {
   const { bot, sent, calls, kernel, shells, inside, empty, people, store } = several(t)
-  store.set('idle_minutes', 1)
-  const long = Date.now() - 90_000 // longer than the minute
+  store.set('idle_minutes', 45) // the time of the automatic stop does not matter here
+  const long = Date.now() - 40_000 // longer than 30 seconds
   assert.equal((await bot.handle(says(OWNER, '/end_idle')), sent().at(-1).body.text), 'No session is idle now.')
 
   empty.add(shells[0].id) // an empty prompt
-  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true, since: long }) // Claude Code that waits for more than the minute
+  inside.set(shells[1].id, { uri: 'claude:abc', name: 'Claude', idle: true, since: long }) // Claude Code that waits for more than 30 seconds
   inside.set(shells[2].id, { uri: 'claude:def', name: 'Claude', idle: false, since: long }) // Claude Code that works is not idle, also when it is quiet
   await bot.handle(says(OWNER, '/end_idle'))
   assert.match(sent().at(-1).body.text, /^End these 2 idle sessions\? All that runs in them stops\.\n• \[1\] shop-terminal .*\n• \[2\] bank-terminal .*$/)
