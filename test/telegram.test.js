@@ -811,7 +811,10 @@ test('/previous_sessions lists by project what does not run, and Resume starts i
   const { bot, sent, calls, past, inside, resumed, chats, shells, emitted, store, people, kernel } = several(t)
   const uuid = (n) => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`
   const item = (n, more) => ({ uri: `claude:${uuid(n)}`, name: `Session <${n}>`, summary: 'and then\nthis', provider_label: 'Claude', cwd: store.root, workspace_name: 'shop', resume_capable: true, timestamp: Date.now() - n * 3600_000, ...more })
-  past.push(...Array.from({ length: 12 }, (_, n) => item(n + 1)), item(20, { cwd: 'C:/elsewhere' }), item(21, { resume_capable: false }), item(22, { cwd: 'C:/bank', summary: 'Session <22> starts the same' }))
+  const long = 'a'.repeat(80) // the name of an app can be longer than a button can hold
+  fs.mkdirSync(path.join(store.root, 'api', long), { recursive: true })
+  past.push(...Array.from({ length: 12 }, (_, n) => item(n + 1)), item(20, { cwd: 'C:/elsewhere' }), item(21, { resume_capable: false }), item(22, { cwd: 'C:/bank', summary: 'Session <22> starts the same' }),
+    item(23, { cwd: path.join(store.root, 'api', long) }), item(24, { cwd: path.join(store.root, 'api', long, 'app') }), item(25, { cwd: path.join(store.root, 'api', 'deleted') }), item(26, { cwd: path.join(store.root, 'api') }))
   inside.set(shells[0].id, { uri: `claude:${uuid(1)}`, name: 'Session <1>' }) // runs already
   const buttons = (body) => body.reply_markup.inline_keyboard.flat().map((button) => [button.text, button.callback_data])
 
@@ -824,7 +827,10 @@ test('/previous_sessions lists by project what does not run, and Resume starts i
     }
   }
   await bot.handle(says(OWNER, '/previous_sessions'))
-  assert.deepEqual(buttons(sent().at(-1).body), [['shop (11)', `pl:${SHOP}:0`], ['bank (1)', `pl:${BANK}:0`]])
+  const listed = buttons(sent().at(-1).body)
+  assert.deepEqual(listed.slice(0, 2), [['shop (11)', `pl:${SHOP}:0`], ['bank (1)', `pl:${BANK}:0`]])
+  // and the apps that are there, with what is below their folders
+  assert.deepEqual([listed.length, listed[2][0]], [3, `${'a'.repeat(49)}… (2)`])
   const page = async (data) => {
     await bot.handle(presses(data))
     return calls.filter((call) => call.method === 'editMessageText').at(-1).body
@@ -834,6 +840,10 @@ test('/previous_sessions lists by project what does not run, and Resume starts i
   assert.deepEqual([buttons(first).length, buttons(first)[0], buttons(first)[8]], [9, ['▶ Resume: Session <2>', `pr:claude:${uuid(2)}`], ['Older ▸', `pl:${SHOP}:8`]])
   assert.deepEqual(buttons(await page(`pl:${SHOP}:8`)).map(([text]) => text), ['▶ Resume: Session <10>', '▶ Resume: Session <11>', '▶ Resume: Session <12>', '◂ Newer'])
   assert.doesNotMatch((await page(`pl:${BANK}:0`)).text, /starts the same/)
+  const inApp = await page(listed[2][1])
+  assert.ok(inApp.text.startsWith(`Previous sessions in <b>${long} (app)</b>, 1 to 2 of 2:`))
+  assert.deepEqual(buttons(inApp).map(([text]) => text), ['▶ Resume: Session <23>', '▶ Resume: Session <24>'])
+  for (const [, data] of listed) assert.ok(Buffer.byteLength(data) <= 64)
   for (const row of [first, await page(`pl:${SHOP}:8`)].flatMap(buttons)) assert.ok(Buffer.byteLength(row[1]) <= 64)
 
   chats.set(`claude:${uuid(3)}`, '## You\n\nHello')

@@ -13,7 +13,7 @@
 //                            or until another one is. It is streamed, and what the user writes goes to it
 //   /end_idle                the terminals that did nothing for 30 seconds (an empty prompt, or a coding agent
 //                            that waits), listed; End ends them after a second press
-//   /previous_sessions       what ran before, by project, each with Resume: as the list on the page of a
+//   /previous_sessions       what ran before, by project or app, each with Resume: as the list on the page of a
 //                            project (shell-sessions.js). For the owner and admins, as there. Resume sends the
 //                            chat so far as a file
 //   A reply                  to a message of a session goes to it: a message to the agent, or typed
@@ -25,6 +25,7 @@
 //                            the project. For the owner and admins, as there
 //
 // Terminals are looked at every 2 seconds; nothing is added where their output passes.
+const crypto = require("crypto")
 const path = require("path")
 const escape = require("escape-html")
 const TerminalApi = require("../../kernel/api/terminal")
@@ -596,17 +597,25 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   })
 
   // ---- previous sessions ------------------------------------------------------------------------
-  // The sessions of coding agents in the folders of projects and their workspaces that do not run now, the
-  // newest first, each with its project
+  // The apps of My Apps as something to choose, next to the projects. An app has no id but the name of its folder,
+  // which can be too long for a button
+  const apps = () => people.appNames().map((folder) => ({ id: `app-${crypto.createHash("sha1").update(folder).digest("hex").slice(0, 12)}`, name: `${folder} (app)`, folder }))
+  // The sessions of coding agents in the folders of projects, their workspaces and apps that do not run now, the
+  // newest first, each with the id of its project or app
   const previous = async () => {
     const runs = await running()
     const places = people.places()
-    const projectOf = new Map() // folder -> the id of its project
+    const installed = apps()
+    const appOf = (cwd) => {
+      const [name] = path.relative(kernel.path("api"), cwd).split(path.sep)
+      return (installed.find((app) => app.folder === name) || {}).id
+    }
+    const projectOf = new Map() // folder -> the id of its project or app
     return (await terminals.previous()).flatMap((item) => {
       if (!item.resume_capable || runs.has(item.uri) || item.uri.length > 60) return [] // a button has room for 64 bytes
       if (!projectOf.has(item.cwd)) {
         const folder = people.folder(null, item.cwd)
-        projectOf.set(item.cwd, folder && places.find((place) => place.path === folder).project_id)
+        projectOf.set(item.cwd, folder ? places.find((place) => place.path === folder).project_id : appOf(item.cwd))
       }
       return projectOf.get(item.cwd) ? [{ ...item, project: projectOf.get(item.cwd) }] : []
     })
@@ -617,15 +626,15 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     if (!full(user)) return bot.send(NOT_YOURS, { chat })
     bot.api("sendChatAction", { chat_id: chat, action: "typing" }).catch(() => {}) // the first look takes a while
     const items = terminals ? await previous() : []
-    const rows = projects(user).map((project) => [project, items.filter((item) => item.project === project.id).length]).filter(([, count]) => count)
-    if (!rows.length) return bot.send("There are no previous sessions in the projects.", { chat })
-    return bot.send("Previous sessions of which project?", { chat, buttons: rows.slice(0, 50).map(([project, count]) => [{ text: `${cut(project.name, 50)} (${count})`, callback_data: `pl:${project.id}:0` }]) })
+    const rows = [...projects(user), ...apps()].map((project) => [project, items.filter((item) => item.project === project.id).length]).filter(([, count]) => count)
+    if (!rows.length) return bot.send("There are no previous sessions in the projects and apps.", { chat })
+    return bot.send("Previous sessions of which project or app?", { chat, buttons: rows.slice(0, 50).map(([project, count]) => [{ text: `${cut(project.name, 50)} (${count})`, callback_data: `pl:${project.id}:0` }]) })
   })
   bot.button("pl", async (rest, user, pressed) => {
     if (!full(user)) return NOT_YOURS
     const [id, from] = rest.split(":")
-    const project = projects(user).find((item) => item.id === id)
-    if (!project) return "This project is not in Pinokio any more."
+    const project = [...projects(user), ...apps()].find((item) => item.id === id)
+    if (!project) return "This project or app is not in Pinokio any more."
     const items = (await previous()).filter((item) => item.project === id)
     const start = Number(from) || 0
     const page = items.slice(start, start + PAGE)
