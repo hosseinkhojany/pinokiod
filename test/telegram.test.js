@@ -215,7 +215,7 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   assert.equal(sent().length, 1)
   const waits = sent()[0].body
   assert.match(waits.text, /claude · shop<\/b> waits\.\n<pre>\$ claude\nDo you want to run npm test\?\n1\. Yes  2\. No<\/pre>/)
-  assert.deepEqual(waits.reply_markup.inline_keyboard[0].map((button) => button.text), ['1', '2', '3', '4', 'Enter', 'Esc'])
+  assert.deepEqual(waits.reply_markup.inline_keyboard.slice(0, 2).map((row) => row.map((button) => button.text)), [['1', '2', '3', '4'], ['↑', '↓', 'Enter', 'Esc']])
 
   await bot.handle(presses(waits.reply_markup.inline_keyboard[0][0].callback_data))
   await bot.handle(says(OWNER, 'yes please', { reply_to_message: { message_id: sent()[0].result.message_id } }))
@@ -306,9 +306,9 @@ test('End session asks first, then ends the terminal, and everybody who hears of
   await bot.handle(says(OWNER, '/sessions'))
   await bot.handle(presses('w:t:1', ADA))
   const keys = sent().at(-1).body.reply_markup.inline_keyboard.map((row) => row.map((button) => button.callback_data))
-  assert.deepEqual(keys.slice(1), [['te:1'], ['uw:']])
-  await bot.handle(presses('tk:1:4', ADA))
-  assert.deepEqual(emitted.map((item) => item.emit), ['4'])
+  assert.deepEqual(keys.slice(2), [['te:1'], ['uw:']])
+  for (const key of ['4', 'up', 'down']) await bot.handle(presses(`tk:1:${key}`, ADA))
+  assert.deepEqual(emitted.map((item) => item.emit), ['4', '\x1b[A', '\x1b[B'])
 
   await bot.handle(presses('te:1', ADA))
   assert.match(sent().at(-1).body.text, /^End <b>\[1\] shop-terminal .*<\/b>\? All that runs in it stops\.$/)
@@ -675,7 +675,7 @@ test('what is written without a number goes to the active session of that chat, 
   for (const item of shells.slice(0, 2)) Object.assign(item, { lastUserInputAt: start, monitor: 'work' })
   await look(start + 3000)
   await look(start + 7000)
-  const waits = to(OWNER).filter((body) => / waits\./.test(body.text)).map((body) => body.reply_markup.inline_keyboard[1].map((button) => button.callback_data))
+  const waits = to(OWNER).filter((body) => / waits\./.test(body.text)).map((body) => body.reply_markup.inline_keyboard[2].map((button) => button.callback_data))
   assert.deepEqual(waits, [['w:t:1', 'te:1'], ['te:2']])
   await bot.handle(presses('w:t:1'))
   assert.deepEqual(await typed(says(OWNER, 'here')), [['shop', 'here']])

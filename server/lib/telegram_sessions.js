@@ -33,8 +33,9 @@ const IDLE = 30_000 // /end_idle: a session that did nothing for this long is id
 const SCREEN_LINES = 25
 const SCREEN_CHARS = 3500 // a message has at most 4096
 const PAGE = 8 // previous sessions in one message
-const KEYS = { 1: "1", 2: "2", 3: "3", 4: "4", enter: "\r", esc: "\x1b" }
-const KEY_NAMES = { 1: "1", 2: "2", 3: "3", 4: "4", enter: "Enter", esc: "Esc" }
+const KEYS = { 1: "1", 2: "2", 3: "3", 4: "4", up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b" }
+const KEY_NAMES = { 1: "1", 2: "2", 3: "3", 4: "4", up: "↑", down: "↓", enter: "Enter", esc: "Esc" }
+const KEY_ROWS = [["1", "2", "3", "4"], ["up", "down", "enter", "esc"]]
 
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value)
 // The text of the html the agent's message was made into (agents.js)
@@ -181,7 +182,7 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
   const RESUME = "▶ Resume"
   // none for those who can only look
   const keyRows = (user, shell) => (may(user, { kind: "terminal", id: shell.id }, true) ? [
-    Object.keys(KEYS).map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` })),
+    ...KEY_ROWS.map((row) => row.map((key) => ({ text: KEY_NAMES[key], callback_data: `tk:${numberOf("terminal", shell.id)}:${key}` }))),
     [
       ...(isActive(user.chat, { kind: "terminal", id: shell.id }) ? [] : [{ text: RESUME, callback_data: `w:t:${numberOf("terminal", shell.id)}` }]),
       { text: "⏹ End session", callback_data: `te:${numberOf("terminal", shell.id)}` },
