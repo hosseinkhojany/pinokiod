@@ -144,6 +144,20 @@ test('the owner gives a developer a rule for Claude Code, changes the rest witho
   assert.deepEqual(labels(sent().at(-1)), ['Change rule', 'Remove rule'])
   await presses(`ap:pt:${zed.id}:${SHOP.slice(0, 8)}`)
   assert.equal(people.get(zed.id).rule, 'Only <docs>')
+  // any length: the screen shows the start, and what is too long for one message comes as a file
+  const reply = (more) => says(OWNER, undefined, { reply_to_message: { message_id: asked.result.message_id }, ...more })
+  await says(OWNER, `${'<'.repeat(4000)}END`, { reply_to_message: { message_id: asked.result.message_id } })
+  assert.match(people.get(zed.id).rule, /^<{4000}END$/)
+  const shown = sent().at(-1).text.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<')
+  assert.ok(shown.length < 4096 && shown.includes('<<…'), String(shown.length))
+  const files = { rule: `\uFEFF${'y'.repeat(20_000)}END`, picture: '\x89PNG\0\0' }
+  bot.download = async ({ file_id: id }) => ({ name: id, data: Buffer.from(files[id]) })
+  await reply({ document: { file_id: 'rule', file_name: 'rule.md' } })
+  assert.match(people.get(zed.id).rule, /^y{20000}END$/)
+  await reply({ document: { file_id: 'picture', file_name: 'a.png' } })
+  assert.match(sent().at(-1).text, /^Not sent: Write the rule as text, or send it as a \.txt or \.md file/)
+  assert.match(people.get(zed.id).rule, /^y{20000}END$/)
+  await says(OWNER, 'Only <docs>', { reply_to_message: { message_id: asked.result.message_id } })
   // an admin of the list can't, also not with a message that asks for it
   const eve = people.add({ name: 'Eve', role: 'admin' })
   bot.keep(eve.token, { chat_id: EVE, chat_name: 'Eve' })

@@ -13,7 +13,6 @@
 const escape = require("escape-html")
 const Access = require("./access")
 const { ROLES } = require("./people")
-const { LIMIT } = require("./rules")
 const { idleMinutes } = require("./idle_terminals")
 
 const POLL = 3000
@@ -23,6 +22,7 @@ const LIST = 40 // buttons in a list; Telegram takes 100 in a message
 const FOLDERS = 10 // folders of /open in one message
 const NOT_OWNER = "Only the owner of this Pinokio can do this."
 
+const RULE = 2000 // characters of a rule on the screen of a person: a message has room for 4096
 const cut = (value, limit) => (value.length > limit ? `${value.slice(0, limit - 1)}…` : value)
 
 function telegramAdmin(bot, { kernel, projects }) {
@@ -57,7 +57,7 @@ function telegramAdmin(bot, { kernel, projects }) {
     const given = [...projects.list().filter((project) => person.projects.includes(project.id)).map((project) => project.name), ...(person.apps || []).map((app) => `the app ${app}`)]
     const rights = person.role === "admin" ? "everything" : given.join(", ") || "nothing"
     const developer = person.role === "developer"
-    const rule = developer ? `\nRule for Claude Code: ${person.rule ? `<blockquote>${escape(person.rule)}</blockquote>` : "none"}` : ""
+    const rule = developer ? `\nRule for Claude Code: ${person.rule ? `<blockquote>${escape(cut(person.rule, RULE))}</blockquote>` : "none"}` : ""
     const telegram = here.paired ? `connected (${here.chat})` : here.invited ? "invited, not connected yet" : "not invited"
     return show(user, pressed, `<b>${escape(person.name)}</b> · ${person.role}\nMay use: ${escape(rights)}\nAccess code: <code>${Access.readable(person.code)}</code>\nTelegram: ${escape(telegram)}${rule}`, [
       ROLES.map((role) => ({ text: role === person.role ? `✓ ${role}` : role, callback_data: `ap:r:${id}:${role}` })),
@@ -115,7 +115,7 @@ function telegramAdmin(bot, { kernel, projects }) {
       await personScreen(user, pressed, now)
       return "Rule removed"
     } else if (verb === "u") {
-      await bot.send(`Reply to this message with the rule for <b>${escape(person.name)}</b>, up to ${LIMIT} characters. For example: Change only .md files in the folder docs.\n\nClaude Code gets it with each message of this person. It asks Claude Code to keep to it, but does not lock files. Codex and Gemini do not get it.`, { chat: user.chat, target: { kind: "person-rule", id } })
+      await bot.send(`Reply to this message with the rule for <b>${escape(person.name)}</b>. For example: Change only .md files in the folder docs. Send a rule that is too long for one message as a .txt or .md file.\n\nClaude Code gets it with each message of this person. It asks Claude Code to keep to it, but does not lock files. Codex and Gemini do not get it.`, { chat: user.chat, target: { kind: "person-rule", id } })
     } else if (verb === "c") {
       const now = people.renew(id)
       audit(`gave ${now.name} a new code`)
@@ -151,11 +151,12 @@ function telegramAdmin(bot, { kernel, projects }) {
     await personScreen(user, null, person)
   })
 
-  bot.reply("person-rule", async (target, text, user) => {
+  bot.reply("person-rule", async (target, text, user, files) => {
     only(user)
-    if (!text) throw new Error("Write the rule as text.")
+    const rule = [text, ...files.map(({ data }) => data.toString("utf8"))].filter(Boolean).join("\n\n")
+    if (!rule.trim() || rule.includes("\0")) throw new Error("Write the rule as text, or send it as a .txt or .md file.") // a picture has zeros in it
     const { name, role, projects: given, apps: open = [] } = people.get(target.id)
-    const person = people.update(target.id, { name, role, projects: given, apps: open, rule: text })
+    const person = people.update(target.id, { name, role, projects: given, apps: open, rule })
     audit(`changed the rule of ${person.name}`)
     await personScreen(user, null, person)
   })

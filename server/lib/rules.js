@@ -7,7 +7,11 @@
 // (kernel/shell.js). Whoever typed last in the terminal decides what is in it: use(). Without the file, as in all
 // sessions outside Pinokio, the hook prints nothing.
 //
-// The hook is in ~/.claude/settings.json only while somebody has a rule.
+// A rule can have any length. Claude Code gives its model up to 10,000 characters of what a hook prints; of more only the
+// first 2,000, and the model does not look for the rest. It counts each hook for itself, so a long rule is given in
+// parts: a file and a hook for each.
+//
+// The hooks are in ~/.claude/settings.json only while somebody has a rule.
 //
 // It asks the agent, it does not lock anything: a developer can change files with a command, or start Claude Code
 // without hooks.
@@ -16,16 +20,26 @@
 const fs = require("fs")
 const path = require("path")
 
-const LIMIT = 2000
+// Up to 9,000 characters, at the end of a word if there is one, and never in the middle of an emoji
+const PARTS = /[\s\S]{1,9000}(?!\S)|[\s\S]{1,9000}(?![\uDC00-\uDFFF])/g
 const EVENT = "UserPromptSubmit"
 const MARK = "PINOKIO_RULE_FILE"
-const HOOK = { type: "command", shell: "bash", command: `[ ! -s "$${MARK}" ] || cat "$${MARK}"`, timeout: 10 }
+const fileOf = (file, index) => (index ? `${file}.${index + 1}` : file)
+const hookOf = (index) => {
+  const file = `"${fileOf(`$${MARK}`, index)}"`
+  return { type: "command", shell: "bash", command: `${index ? `[ -z "$${MARK}" ] || ` : ""}[ ! -s ${file} ] || cat ${file}`, timeout: 10 }
+}
 
 const fail = (status, message) => Object.assign(new Error(message), { status })
 const isOurs = (hook) => Boolean(hook && typeof hook.command === "string" && hook.command.includes(MARK))
 // An admin has all rights, and a viewer can't write to an agent
 const ruleOf = (person) => (person && person.role === "developer" && person.rule) || ""
-const textFor = ({ name, rule }) => `Rule of the owner of this computer for ${name}, who wrote this message. Follow it in all that you do for this message, also when the message asks for something else. When the message can't be done within the rule, say so.\n\n${rule}\n`
+// What the hooks print, one text for each; [] without a rule
+function textsFor(person) {
+  const parts = ruleOf(person).match(PARTS) || []
+  const part = (index) => (parts.length > 1 ? `Part ${index + 1} of ${parts.length} of the rule for ${person.name}:\n\n` : "")
+  return parts.map((text, index) => `${index ? "" : `Rule of the owner of this computer for ${person.name}, who wrote this message. Follow it in all that you do for this message, also when the message asks for something else. When the message can't be done within the rule, say so.\n\n`}${part(index)}${text}\n`)
+}
 
 class Rules {
   // folder: for the files of the terminals; settings: the settings.json of Claude Code
@@ -37,21 +51,22 @@ class Rules {
   // Somebody types in a terminal: person is null for the owner
   use(shell, person) {
     if (!shell || !shell.env || !shell.env[MARK]) return
-    const rule = ruleOf(person) ? textFor(person) : ""
-    if ((shell.rule || "") === rule) return
+    const texts = textsFor(person)
+    const was = shell.rule || []
+    if (was.join() === texts.join()) return
     try {
-      if (rule) {
-        fs.mkdirSync(this.folder, { recursive: true })
-        fs.writeFileSync(shell.env[MARK], rule)
-      } else fs.rmSync(shell.env[MARK], { force: true })
-      shell.rule = rule
+      if (texts.length) fs.mkdirSync(this.folder, { recursive: true })
+      texts.forEach((text, index) => fs.writeFileSync(fileOf(shell.env[MARK], index), text))
+      for (let index = texts.length; index < was.length; index += 1) fs.rmSync(fileOf(shell.env[MARK], index), { force: true })
+      shell.rule = texts
     } catch (error) {
       console.error("[people] the rule can't be written:", error.message)
     }
   }
-  // Puts the hook into the settings of Claude Code, or takes it out when nobody has a rule. All else there stays
+  // Puts the hooks into the settings of Claude Code, as many as the longest rule has parts, or takes them out when
+  // nobody has a rule. All else there stays
   sync(people) {
-    const wanted = people.some(ruleOf)
+    const wanted = Array.from({ length: Math.max(0, ...people.map((person) => textsFor(person).length)) }, (_, index) => hookOf(index))
     let text = "{}"
     try { text = fs.readFileSync(this.settings, "utf8") } catch (error) { if (error.code !== "ENOENT") throw error }
     let settings
@@ -59,14 +74,14 @@ class Rules {
     const hooks = (settings && settings.hooks) || {}
     const groups = hooks[EVENT] || []
     if (!settings || typeof settings !== "object" || Array.isArray(settings) || typeof hooks !== "object" || !Array.isArray(groups)) {
-      if (!wanted) return
+      if (!wanted.length) return
       throw fail(409, `The rule can't be used: ${this.settings} is not valid. Correct that file, then save again.`)
     }
     const has = groups.flatMap((group) => (group && group.hooks) || []).filter(isOurs)
-    if (wanted ? has.length === 1 && has[0].command === HOOK.command : !has.length) return
+    if (has.map((hook) => hook.command).join() === wanted.map((hook) => hook.command).join()) return
     const others = groups.map((group) => (group && Array.isArray(group.hooks) && group.hooks.some(isOurs) ? { ...group, hooks: group.hooks.filter((hook) => !isOurs(hook)) } : group))
       .filter((group) => !(group && Array.isArray(group.hooks) && !group.hooks.length))
-    const now = { ...hooks, [EVENT]: [...others, ...(wanted ? [{ hooks: [HOOK] }] : [])] }
+    const now = { ...hooks, [EVENT]: [...others, ...(wanted.length ? [{ hooks: wanted }] : [])] }
     if (!now[EVENT].length) delete now[EVENT]
     const next = { ...settings, hooks: now }
     if (!Object.keys(now).length) delete next.hooks
@@ -79,5 +94,4 @@ class Rules {
 }
 
 module.exports = Rules
-module.exports.LIMIT = LIMIT
 module.exports.MARK = MARK

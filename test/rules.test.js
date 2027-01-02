@@ -39,7 +39,6 @@ test('the hook is in the settings of Claude Code only while a developer has a ru
   people.update(ada.id, { ...developer, rule: 'x' })
   people.remove(ada.id)
   assert.deepEqual(read(), before)
-  assert.throws(() => people.add({ ...developer, rule: 'x'.repeat(2001) }), { status: 400 })
 })
 
 test('settings that can not be read are not overwritten, and the rule is not saved', (t) => {
@@ -56,11 +55,29 @@ test('the hook prints the rule of whoever typed last, and nothing for the owner'
   const ada = people.add({ ...developer, rule: 'Only docs/ – فقط' })
   const [{ hooks: [hook] }] = read().hooks.UserPromptSubmit
   const shell = { env: { PINOKIO_RULE_FILE: path.join(root, 'rules', 'a b.txt') } }
-  const printed = (env = shell.env) => execFileSync(process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'sh', ['-c', hook.command], { encoding: 'utf8', env: { ...process.env, PINOKIO_RULE_FILE: '', ...env } })
+  const printed = (env = shell.env, item = hook) => execFileSync(process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'sh', ['-c', item.command], { encoding: 'utf8', env: { ...process.env, PINOKIO_RULE_FILE: '', ...env } })
   assert.equal(printed(), '')
   people.typed(ada, shell)
   assert.match(printed(), /for Ada, who wrote this message\.[\s\S]*\n\nOnly docs\/ – فقط\n$/)
   assert.equal(printed({}), '') // a session outside Pinokio
+  // any length: Claude Code takes up to 10,000 characters of each hook, so a long one comes in parts
+  const rule = `${'word 😀 '.repeat(3000)}${'x'.repeat(10_000)}END`
+  const long = people.update(ada.id, { ...developer, rule })
+  const hooks = read().hooks.UserPromptSubmit.flatMap((group) => group.hooks)
+  const all = (env) => hooks.map((item) => printed(env, item))
+  people.typed(long, shell)
+  const parts = all()
+  assert.equal(parts.length, 5)
+  parts.forEach((part, index) => assert.ok(part.length < 10_000 && part.includes(`Part ${index + 1} of 5 of the rule for Ada:`), `${index} ${part.length}`))
+  assert.equal(parts.map((part) => part.slice(part.indexOf(':\n\n') + 3, -1)).join(''), rule)
+  assert.deepEqual(all({}), ['', '', '', '', ''])
+  people.typed({ ...ada, rule: 'short' }, shell) // nothing is left of the long one
+  assert.deepEqual([/\n\nshort\n$/.test(all()[0]), ...all().slice(1)], [true, '', '', '', ''])
+  people.typed(long, shell)
+  people.typed(null, shell)
+  assert.deepEqual(all(), ['', '', '', '', ''])
+  people.update(ada.id, { ...developer, rule: 'short' })
+  assert.deepEqual(read().hooks.UserPromptSubmit, [{ hooks: [hook] }])
   people.typed(null, shell)
   assert.equal(printed(), '')
   people.typed({ ...ada, role: 'admin' }, shell)

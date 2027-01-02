@@ -13,7 +13,6 @@
 const crypto = require("crypto")
 const fs = require("fs")
 const path = require("path")
-const Rules = require("./rules")
 
 const STORE_KEY = "people"
 const ROLES = ["admin", "developer", "viewer"]
@@ -64,7 +63,6 @@ class People {
     if (clean.toLowerCase() === "super admin" || this.list().some((item) => item.id !== id && item.name.toLowerCase() === clean.toLowerCase())) throw fail(409, `${clean} is on the list already.`)
     if (!ROLES.includes(role)) throw fail(400, "Choose a role.")
     const text = typeof rule === "string" ? rule.replace(/\r\n?/g, "\n").trim() : undefined
-    if (text && text.length > Rules.LIMIT) throw fail(400, `A rule can have ${Rules.LIMIT} characters.`)
     const known = (this.kernel.store.get("projects") || []).map((project) => project.id)
     return {
       name: clean,
