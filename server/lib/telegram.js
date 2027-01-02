@@ -205,6 +205,23 @@ class Telegram {
       return sent.message_id
     })
   }
+  // A rich message, which shows much more than a normal one (telegram_rich.js), with a text as a file at its end
+  rich(html, name, text, { target, chat = this.config().chat_id } = {}) {
+    if (!chat) return Promise.resolve(null)
+    return this.queued(async () => {
+      const form = new FormData()
+      form.set("chat_id", String(chat))
+      form.set("rich_message", JSON.stringify({
+        html: `${html}<tg-document src="tg://document?id=file"></tg-document>`,
+        media: [{ id: "file", media: { type: "document", media: "attach://file" } }],
+        skip_entity_detection: true, // a path such as /home would be a command to press
+      }))
+      form.set("file", new Blob([text], { type: "text/markdown" }), name)
+      const sent = await this.api("sendRichMessage", form)
+      if (target) this.remember(chat, sent.message_id, target)
+      return sent.message_id
+    })
+  }
   edit(id, html, { buttons, chat = this.config().chat_id } = {}) {
     if (!chat || !id) return Promise.resolve()
     return this.queued(() => this.api("editMessageText", { chat_id: chat, message_id: id, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: this.keys(buttons) }))

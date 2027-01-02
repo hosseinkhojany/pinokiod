@@ -8,8 +8,8 @@
 //   AI Agent (agents.js)     a question with Allow and Deny; "finished" with the agent's last words; errors
 //   Terminals (kernel.shell) "waits" when the output stops after a person typed and it worked a while:
 //                            the screen, with keys to press and End session; "ended" when such a
-//                            terminal is gone. When Claude Code is done, its whole answer comes as a file instead
-//                            of the screen
+//                            terminal is gone. When Claude Code is done, its answer comes instead of the screen,
+//                            to read in the message and as a file
 //   /sessions                what runs, each with Resume: that session is active in the chat until /unwatch
 //                            or until another one is. It is streamed, and what the user writes goes to it
 //   /end_idle                the terminals that did nothing for 30 seconds (an empty prompt, or a coding agent
@@ -30,6 +30,7 @@ const crypto = require("crypto")
 const path = require("path")
 const escape = require("escape-html")
 const TerminalApi = require("../../kernel/api/terminal")
+const richText = require("./telegram_rich")
 
 const TICK = 2000
 const QUIET = 3000 // no new output for this long: it waits (a page calls a terminal idle after 3 s too)
@@ -421,18 +422,31 @@ function telegramSessions(bot, { kernel, agents, terminals, every = setInterval 
     answered.set(shell.id, answer.id)
     return answer
   }
+  // The answer to read in the message, as much as it can hold, and all of it as a file. When Telegram does not take that,
+  // the file with the start of the answer. Gives back the id of the message, or null
+  const sendAnswer = (shell, answer, rich, who, chat) => {
+    const options = { chat, target: { kind: "terminal", id: shell.id } }
+    const title = `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${who}`
+    const quote = answer.question ? `<blockquote>${escape(cut(answer.question.replace(/\s+/g, " "), QUESTION))}</blockquote>` : ""
+    const more = rich.whole ? "" : "<p><i>The answer is longer than a message can be. All of it is in the file.</i></p>"
+    return bot.rich(`<p>${title}</p>${quote}${rich.html}${more}<hr/>`, "answer.md", answer.text, options).catch((error) => {
+      console.log("[telegram] the answer goes as a file only:", error.message)
+      const head = `${title}\n${quote}`
+      return bot.document("answer.md", answer.text, `${head}\n${escape(cut(answer.text, 1000 - plain(head).length))}`, options)
+    }).catch(() => null)
+  }
   const look = async (now = Date.now()) => {
     if (!bot.ready()) return
     const news = step(seen, shells(), now)
     if (news.length) await running() // for the names, and who is done
     for (const { type: what, shell } of news) {
       const answer = what === "waits" ? await answerOf(shell) : null
-      const quote = answer && answer.question ? `\n<blockquote>${escape(cut(answer.question.replace(/\s+/g, " "), QUESTION))}</blockquote>` : ""
+      const rich = answer && richText(answer.text)
       for (const user of hearersOf("terminal", shell.id)) {
         const who = whoUsed(user, shell.id, shell.lastUserInputAt)
         // before the screen, so that the keys stay at the end of the chat
-        const filed = answer && await bot.document("answer.md", answer.text, `📝 <b>${escape(cut(terminalName(shell), 200))}</b>${who}${quote}`, { chat: user.chat, target: { kind: "terminal", id: shell.id } }).catch(() => null)
-        if (filed && states.get(shell.id) === "done") continue // the file says it all; a question needs the screen and its keys
+        const told = answer && await sendAnswer(shell, answer, rich, who, user.chat)
+        if (told && states.get(shell.id) === "done") continue // the answer says it all; a question needs the screen and its keys
         if (what === "waits") await bot.send(states.get(shell.id) === "asks" ? question(shell, who) : `⏸ <b>${escape(terminalName(shell))}</b>${who} waits.\n${shown(shell)}`, { chat: user.chat, target: { kind: "terminal", id: shell.id }, buttons: keyRows(user, shell) }).catch(() => {})
         else await bot.send(`⏹ <b>${escape(terminalName(shell))}</b>${who} ended.`, { chat: user.chat }).catch(() => {})
       }

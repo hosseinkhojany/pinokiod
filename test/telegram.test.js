@@ -10,6 +10,7 @@ const Store = require('../kernel/store')
 const People = require('../server/lib/people')
 const Telegram = require('../server/lib/telegram')
 const telegramSessions = require('../server/lib/telegram_sessions')
+const richText = require('../server/lib/telegram_rich')
 
 const TOKEN = '123456789:AAHfakefakefakefakefakefakefakefake'
 const OWNER = 5
@@ -29,7 +30,7 @@ function fakeTelegram(answers = {}) {
     const method = url.split('/').pop()
     const body = init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(init.body) // a file comes as a form
     if (method === 'getUpdates') return new Promise(() => {})
-    const answer = answers[method] ? answers[method](body) : { ok: true, result: ['sendMessage', 'sendDocument'].includes(method) ? { message_id: (next += 1) } : method === 'getFile' ? { file_path: `files/${body.file_id}` } : true }
+    const answer = answers[method] ? answers[method](body) : { ok: true, result: ['sendMessage', 'sendDocument', 'sendRichMessage'].includes(method) ? { message_id: (next += 1) } : method === 'getFile' ? { file_path: `files/${body.file_id}` } : true }
     calls.push({ url, method, body, result: answer.result })
     return { json: async () => answer }
   }
@@ -237,7 +238,7 @@ test('a terminal that worked after a person typed and went quiet sends its scree
   assert.match(sent().at(-1).body.text, /claude · shop<\/b> ended\./)
 })
 
-test('the whole last answer of a coding agent comes as a .md file, once, and with the screen only when it is not done', async (t) => {
+test('the whole last answer of a coding agent comes in a message and as a .md file in it, once, and with the screen only when it is not done', async (t) => {
   const { sent, calls, shell, inside, written, emitted, look, bot } = sessions(t)
   inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login' })
   written.set('claude:s9', { id: 'u1', text: '# Done\n\nThe login works.\n\n' + 'More.\n'.repeat(1000) })
@@ -251,16 +252,18 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   }
   await look(1000)
   await turn(2000)
-  const files = calls.filter((call) => call.method === 'sendDocument')
+  const files = calls.filter((call) => call.method === 'sendRichMessage')
   assert.equal(files.length, 1)
   const [file] = files
-  assert.deepEqual([file.body.chat_id, file.body.parse_mode, file.body.document.name], [String(OWNER), 'HTML', 'answer.md'])
-  assert.match(file.body.caption, /Fix login/)
-  const text = await file.body.document.text()
+  const rich = JSON.parse(file.body.rich_message)
+  assert.deepEqual([file.body.chat_id, file.body.file.name, rich.media], [String(OWNER), 'answer.md', [{ id: 'file', media: { type: 'document', media: 'attach://file' } }]])
+  assert.match(rich.html, /^<p>📝 <b>\[1\] Fix login[^<]*<\/b><\/p><h1>Done<\/h1>\n<p>The login works\.<\/p>\n<p>More\.<br>More\./)
+  assert.match(rich.html, /More\.<\/p>\n<hr\/><tg-document src="tg:\/\/document\?id=file"><\/tg-document>$/) // all of it, more than 4096 characters
+  const text = await file.body.file.text()
   assert.equal(text.startsWith('# Done\n\nThe login works.'), true)
   assert.equal(text.length > 5000, true) // all of it, where a message holds 4096
-  const order = calls.map((call) => call.method).filter((method) => ['sendDocument', 'sendMessage'].includes(method))
-  assert.deepEqual(order, ['sendDocument', 'sendMessage']) // the screen with its keys comes last
+  const order = calls.map((call) => call.method).filter((method) => ['sendRichMessage', 'sendMessage'].includes(method))
+  assert.deepEqual(order, ['sendRichMessage', 'sendMessage']) // the screen with its keys comes last
   assert.match(sent().at(-1).body.text, /waits\./)
 
   // a reply to the file goes into the terminal
@@ -269,11 +272,11 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   assert.deepEqual(emitted.map((item) => item.emit), ['thanks', '\r'])
 
   await turn(20_000) // waits again, for a question: the same answer is not sent twice
-  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 1)
+  assert.equal(calls.filter((call) => call.method === 'sendRichMessage').length, 1)
   assert.equal(sent().filter((call) => /waits\./.test(call.body.text)).length, 2)
   written.set('claude:s9', { id: 'u2', text: 'Next answer' })
   await turn(40_000)
-  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 2)
+  assert.equal(calls.filter((call) => call.method === 'sendRichMessage').length, 2)
 
   // done, and it asks nothing: the file is enough
   const screens = () => sent().filter((call) => /waits\./.test(call.body.text)).length
@@ -281,17 +284,46 @@ test('the whole last answer of a coding agent comes as a .md file, once, and wit
   inside.set(shell.id, { uri: 'claude:s9', name: 'Fix login', idle: true, done: true })
   written.set('claude:s9', { id: 'u3', text: 'All done', question: `Is <this>\n\n  right? ${'long '.repeat(100)}` })
   await turn(60_000)
-  assert.deepEqual([calls.filter((call) => call.method === 'sendDocument').length, screens()], [3, before])
+  assert.deepEqual([calls.filter((call) => call.method === 'sendRichMessage').length, screens()], [3, before])
   // with the start of the question it answers
-  const { caption } = calls.filter((call) => call.method === 'sendDocument').at(-1).body
-  assert.match(caption, /Fix login.*<\/b>\n<blockquote>Is &lt;this&gt; right\? long [^<]*…<\/blockquote>$/)
-  assert.ok(caption.length < 400)
-  assert.equal(calls.filter((call) => call.method === 'sendDocument')[0].body.caption.includes('blockquote'), false) // it is not known
-  // the file can't be sent: the screen comes after all
-  bot.document = async () => { throw new Error('offline') }
+  const { html } = JSON.parse(calls.filter((call) => call.method === 'sendRichMessage').at(-1).body.rich_message)
+  assert.match(html, /Fix login.*<\/b><\/p><blockquote>Is &lt;this&gt; right\? long [^<]*…<\/blockquote><p>All done<\/p>/)
+  assert.ok(/<blockquote>(.*)<\/blockquote>/.exec(html)[1].length < 400)
+  assert.equal(rich.html.includes('blockquote'), false) // it is not known
+  // longer than a message can be: its start, and all of it in the file
+  written.set('claude:s9', { id: 'u3b', text: `${'many words '.repeat(5000)}END` })
+  await turn(70_000)
+  const long = calls.filter((call) => call.method === 'sendRichMessage').at(-1).body
+  const shown = JSON.parse(long.rich_message).html
+  assert.match(shown, /many … *<\/p>\n<p><i>The answer is longer|words …<\/p>\n<p><i>The answer is longer/)
+  assert.ok(shown.length > 31_000 && shown.length < 32_768)
+  assert.match(await long.file.text(), /END$/)
+  // Telegram does not take it: the file, with the start of the answer as its caption
+  const { rich: real } = bot
+  bot.rich = async () => { throw new Error('Telegram: bad request') }
+  written.set('claude:s9', { id: 'u3c', text: `<b>${'x'.repeat(3000)}`, question: 'Why?' })
+  await turn(75_000)
+  const plainFile = calls.filter((call) => call.method === 'sendDocument').at(-1).body
+  assert.match(plainFile.caption, /^📝 <b>.*<\/b>\n<blockquote>Why\?<\/blockquote>\n&lt;b&gt;x+…$/)
+  const seen = plainFile.caption.replace(/<[^>]+>/g, '').replace(/&\w+;/g, '<').length
+  assert.ok(seen > 950 && seen <= 1024, String(seen))
+  bot.rich = real
+  // nothing can be sent: the screen comes after all
+  bot.rich = bot.document = async () => { throw new Error('offline') }
   written.set('claude:s9', { id: 'u4', text: 'Done again' })
   await turn(80_000)
   assert.equal(screens(), before + 1)
+})
+
+test('an answer as a rich message has headings, lists, tables and code, and nothing that an agent could slip in', () => {
+  const html = (text) => richText(text).html
+  assert.match(html('# A\n\n- [x] one\n- two\n\n| a | b |\n|:--|--:|\n| 1 | `<x>` |\n\n```js\na<b\n```'), /^<h1>A<\/h1>\n<ul>\n<li><input type="checkbox" checked> ?\n?one<\/li>\n<li>two<\/li>\n<\/ul>\n<table bordered><tr>\n<th align="left">a<\/th>\n<th align="right">b<\/th>\n<\/tr>\n<tr>\n<td align="left">1<\/td>\n<td align="right"><code>&lt;x&gt;<\/code><\/td>\n<\/tr>\n<\/table><pre><code class="language-js">a&lt;b\n<\/code><\/pre>\n$/)
+  for (const bad of ['<tg-button type="callback_data" data="ap:x:1:1">More</tg-button>', 'a <tg-button type="callback_data" data="ap:x:1:1">More</tg-button>', '<details><summary>a</summary>\n\n<img src="http://x/y.png">\n\n</details>', '![a](http://x/y.png)', '[a](tg://user?id=1)', '[a](javascript:x)', '```"><tg-button>\nx\n```', '![a"><tg-button>](http://x)', '[a](http://x/"><tg-button>)']) {
+    assert.doesNotMatch(html(bad), /<(tg-|img|details|a |video|script)(?!href="http:\/\/x)/, bad)
+  }
+  assert.equal(html('[a](https://x.y/?b=1&c="2")'), '<p><a href="https://x.y/?b=1&amp;c=&quot;2&quot;">a</a></p>\n')
+  const many = richText('- item\n'.repeat(900))
+  assert.deepEqual([many.whole, (many.html.match(/<li>/g) || []).length < 250], [false, true])
 })
 
 test('a question of a coding agent looks different from the live screen', async (t) => {
@@ -776,10 +808,10 @@ test('the answer of a coding agent that another person uses comes to the owner t
   shop.monitor = 'work'
   await look(start + 3000)
   await look(start + 7000)
-  const files = calls.filter((call) => call.method === 'sendDocument').map((call) => Number(call.body.chat_id))
+  const files = calls.filter((call) => call.method === 'sendRichMessage').map((call) => Number(call.body.chat_id))
   assert.deepEqual(files, [OWNER, ADA])
   // the owner sees whose it is, until somebody types in the page, which does not say who
-  const named = () => calls.filter((call) => call.method === 'sendDocument').slice(-2).map((call) => call.body.caption.includes('👤 Ada'))
+  const named = () => calls.filter((call) => call.method === 'sendRichMessage').slice(-2).map((call) => call.body.rich_message.includes('👤 Ada'))
   assert.deepEqual(named(), [true, false])
   written.set('claude:s9', { id: 'u2', text: 'Done again' })
   Object.assign(shop, { lastUserInputAt: start + 20_000, monitor: 'typed' })
@@ -787,7 +819,7 @@ test('the answer of a coding agent that another person uses comes to the owner t
   shop.monitor = 'more'
   await look(start + 23_000)
   await look(start + 27_000)
-  assert.equal(calls.filter((call) => call.method === 'sendDocument').length, 4)
+  assert.equal(calls.filter((call) => call.method === 'sendRichMessage').length, 4)
   assert.deepEqual(named(), [false, false])
 })
 
